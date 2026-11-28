@@ -15,6 +15,9 @@ start-up; everything else takes effect immediately.
 | `help` | list commands |
 | `status` | joystick (VID:PID, product), report statistics, outputs, current channels |
 | `hid` | dump the parsed report descriptor fields and the axis/hat/button bindings |
+| `profile` | the live channel mapping (a built-in one or `custom`) and the connected device's profile |
+| `profile list` | the built-in mappings with their VID:PID; `*` marks those identical to the live mapping |
+| `profile apply [name]` | load a built-in mapping in RAM: the connected device's own when no name is given, `generic`, or a profile name from `profile list`. `save` keeps it |
 | `monitor [seconds]` | print live input state and channels five times per second |
 | `show [prefix]` | print all keys or those starting with `prefix` (`show ch1.`, `show sbus`) |
 | `get <key>` | print one key |
@@ -107,7 +110,32 @@ signed ranges keep 0 as the exact centre) → dead band → expo → invert → 
 Hat switch: `hatx` is -1/0/+1 for left/centre/right, `haty` for down/centre/up, both mapped like
 an axis (1000/1500/2000 µs by default).
 
-### Factory mapping
+### Built-in mappings (device profiles)
+
+The channel mapping (`chN.*`) depends on the joystick. A few known devices have a built-in
+**profile**, recognised by their USB VID:PID; every other device uses the **generic** mapping,
+which is also the factory default.
+
+When a joystick is connected:
+
+- if the live mapping is one of the built-in ones (generic or any profile) and is not the
+  device's own, it is replaced by the device's mapping (its profile, or the generic one for a
+  device without a profile). The change is in RAM; `save` keeps it.
+- if the live mapping was changed with `set chN.…` (it matches no built-in mapping), it is
+  **kept**, whatever the device. The console log and `status` say so, and `profile apply`
+  loads the device's mapping on request.
+
+So with factory settings you can swap between the sticks below without touching the console,
+and a tuned mapping (expo, trims, other buttons) is never lost. The rest of the configuration
+(SBUS/CPPM, failsafe, force feedback) is not part of a profile.
+
+| Profile | VID:PID | Device |
+|---------|---------|--------|
+| `generic` | any other | factory default |
+| `sidewinder-ffb2` | 045E:001B | Microsoft SideWinder Force Feedback 2 (identical to `generic`) |
+| `saitek-x52` | 06A3:075C | Saitek X52 Flight Control System, also the Logitech-branded X52 with the same PID |
+
+#### `generic` and `sidewinder-ffb2`
 
 | Channel | `src` | `invert` | Other |
 |---------|-------|----------|-------|
@@ -124,6 +152,45 @@ an axis (1000/1500/2000 µs by default).
 
 The Y and slider inversions match the SideWinder FFB2 (HID Y grows when pulling back, the
 throttle lever reports 0 when pushed forward). Check them with `monitor` for other sticks.
+
+#### `saitek-x52`
+
+| Channel | `src` | `invert` | Other | X52 control |
+|---------|-------|----------|-------|-------------|
+| 1 | `axis:x` | 0 | deadband 2 | stick roll (ailerons) |
+| 2 | `axis:y` | 1 | deadband 2 | stick pitch (elevator) |
+| 3 | `axis:z` | 1 | deadband 0, failsafe 1000 | throttle lever |
+| 4 | `axis:rz` | 0 | deadband 5 | stick twist (rudder) |
+| 5 | `btn:1` | 0 | failsafe 1000 | trigger, first stage |
+| 6 | `btn:2` | 0 | failsafe 1000 | FIRE |
+| 7, 8 | `hatx`, `haty` | 0 | | stick 8-way POV hat |
+| 9…14 | `btn:3` … `btn:8` | 0 | failsafe 1000 | A, B, C, pinkie, D, E |
+| 15, 16 | `none` | | 1500 | |
+
+The X52's input report has X/Y (11 bit), the twist Rz (10 bit), the throttle lever Z and the
+throttle's two rotaries Rx/Ry and thumb slider (8 bit), 34 buttons, one hat and the throttle's
+mouse mini-stick. The firmware binds all seven axes and the first 32 buttons (33 and 34 are the
+mouse wheel); the mini-stick is on the HID Game Controls page and is not used. Free controls for
+`set chN.src`: `axis:rx`, `axis:ry`, `axis:slider` and buttons 9…32. Button names from
+[libx52](https://github.com/nirenjan/libx52): 9…14 the three toggle switches (first up, first
+down, second up, …), 15 trigger second stage,
+16…19 the stick's second hat (as buttons), 20…23 the throttle hat, 24…26 the mode selector (one
+is always pressed), 27 Function, 28 Start/Stop, 29 Reset, 30 clutch (i), 31/32 mouse buttons.
+
+Directions come from two independent sources that agree with each other and with the HID usage
+tables: FlightGear's X52 joystick file (`Input/Joysticks/Saitek/X52.xml`, measured with
+`js_demo`: roll and twist grow to the right, pitch and throttle grow when pulled back) and the
+[Saitek-X52-PPM](https://github.com/xythobuz/Saitek-X52-PPM) project (X52 to RC PPM), which
+inverts pitch and throttle. Neither was measured on a 075C specifically (FlightGear names no
+PID, Saitek-X52-PPM supports 0255 and 0762), hence the bench check below. The twist gets a wider dead band
+because it is the noisy axis of the X52 (that project uses about 5 % of half travel), the
+throttle lever none because it has no centre. Not yet bench-tested with this firmware: check the directions with `monitor` (it prints
+every axis; the `log.input` line only shows x, y, rz and slider) before the first flight.
+
+PC tools number the X52's axes differently: Linux `jstest`, Chrome's Gamepad API and DirectInput
+sort them by usage (0 X, 1 Y, 2 Z throttle, 3 Rx, 4 Ry, 5 Rz twist, 6 slider); libx52 and the
+macOS browsers (Safari, Firefox) use the descriptor order (0 X, 1 Y, 2 Rz twist, 3 Z throttle,
+4 and 5 the rotaries, 6 slider). The firmware does not use numbers: `axis:<name>` always means the HID usage.
 
 ## SBUS value mapping
 

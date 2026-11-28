@@ -62,8 +62,30 @@ MappingConfig sideWinderFfb2Mapping() {
     return m;
 }
 
+MappingConfig saitekX52Mapping() {
+    // Saitek X52 (06A3:075C, also sold under the Logitech brand with the same PID and the same
+    // 119-byte descriptor). Report: X/Y 11 bit (stick roll/pitch), Rz 10 bit (stick twist),
+    // Z 8 bit (throttle lever), Rx/Ry (throttle rotaries), Slider (throttle thumb slider).
+    // Directions as in the Saitek-X52-PPM project (X52 to RC PPM): Y and the throttle report 0
+    // when pushed forward, so both are inverted; X and the twist are not.
+    // Dead bands: the twist is the noisy axis of the X52 (that project uses about 5 % of half
+    // travel), the throttle lever has no centre and gets none.
+    // Buttons: 1 trigger (first stage), 2 FIRE, 3 A, 4 B, 5 C, 6 pinkie, 7 D, 8 E; the hat is
+    // the stick's 8-way POV. Rx, Ry, Slider and the other buttons stay free for `set chN.src`.
+    MappingConfig m;
+    m.ch[0] = axisChannel(Axis::X);
+    m.ch[1] = axisChannel(Axis::Y, true);
+    m.ch[2] = throttleChannel(Axis::Z, true);
+    m.ch[2].deadband_pct = 0;
+    m.ch[3] = axisChannel(Axis::Rz);
+    m.ch[3].deadband_pct = 5;
+    fillAuxChannels(m);
+    return m;
+}
+
 constexpr DeviceProfile kProfiles[] = {
     {0x045E, 0x001B, "sidewinder-ffb2", "Microsoft SideWinder Force Feedback 2", &sideWinderFfb2Mapping},
+    {0x06A3, 0x075C, "saitek-x52", "Saitek X52 Flight Control System", &saitekX52Mapping},
 };
 
 constexpr std::size_t kProfileCount = sizeof(kProfiles) / sizeof(kProfiles[0]);

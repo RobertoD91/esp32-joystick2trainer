@@ -80,7 +80,8 @@ small descriptor/decoder fix; *vendor driver* = needs code outside the HID class
 | Thrustmaster T.16000M | 044F:B10A | generic HID (expected) | No Linux quirk; 16-bit axes, 16 buttons (*unverified* on this firmware) |
 | Thrustmaster T.Flight Hotas X / 4, TWCS, Warthog, Cougar, rudder pedals | 044F:B108, B687, 0402/0404, 0400, B678 | generic HID (expected) | No Linux quirk or driver. Large throttles may exceed the parser's field limits (64 input fields, 32 local usages), *unverified* |
 | Logitech Extreme 3D Pro | 046D:C215 | generic HID (expected) | Linux only adds `NOGET`, which this firmware satisfies by never polling input reports |
-| Saitek / Logitech X52, X52 Pro, X65 | 06A3:075C, 0255, 0762, 0B6A | quirk | Duplicate usages: Linux assigns the next free axis (`INCREMENT_USAGE_ON_DUPLICATE`); this decoder keeps the first field per axis and only aliases a second Slider to Dial, so some axes are lost |
+| Saitek / Logitech X52 | 06A3:075C | generic HID + **profile** | Built-in profile `saitek-x52`; the real 119-byte descriptor is in the test suite (all 7 axes, hat, 32 of 34 buttons). Linux's `INCREMENT_USAGE_ON_DUPLICATE` quirk only concerns the throttle's mouse mini-stick, two Game Controls (page 0x05) axes that Linux maps both to `ABS_MISC`; this decoder ignores that page, so no axis is lost. Not yet bench-tested |
+| Saitek X52 (06A3:0255), X52 Pro, X65 | 06A3:0255, 0762, 0B6A | generic HID (expected) | Same Linux quirk as above. 0255 and 0762 have other descriptors (161 and 125 bytes per lsusb probes): no profile until a descriptor or a bench test is available (*unverified*) |
 | CH Products sticks, yokes, pedals | 068E:… | generic HID (expected) | `NOGET` on Linux, satisfied here |
 | Sony DualShock 4 (wired) | 054C:05C4, 09CC | generic HID (expected) | Report 1 carries x/y/rx/ry/z/rz and buttons in standard fields; no init sequence over USB (*unverified*) |
 | Sony DualSense (wired) | 054C:0CE6 | generic HID (expected) | As above (*unverified*) |
@@ -95,7 +96,9 @@ small descriptor/decoder fix; *vendor driver* = needs code outside the HID class
 
 ## Recommended roadmap
 
-1. **Built-in profile table keyed on VID:PID** (cheap, high value). One row per known stick:
+1. **Built-in profile table keyed on VID:PID** (cheap, high value; **done** for the mapping
+   part: `lib/rc_core/src/profiles.cpp`, rows for the SideWinder FFB2 and the Saitek X52, quirk
+   flags not needed so far). One row per known stick:
    default `chN.src`, inversions, dead bands, failsafe values, plus optional quirk flags
    (`duplicate usages → next free axis`, `hat range`, `use report ID n`, `use interface n`).
    The current factory mapping is, in effect, the SideWinder row. Profiles can be contributed
@@ -103,8 +106,8 @@ small descriptor/decoder fix; *vendor driver* = needs code outside the HID class
    matching row only pre-fills the mapping when no saved configuration exists.
 2. **Three generic-decoder improvements Linux has and this decoder lacks**: honour the HID
    *Null state* flag on axes (skip out-of-range values instead of clamping), a general
-   duplicate-usage policy (second X/Y/Slider gets the next free axis, which fixes the X52
-   family), and Linux's general hat formula `(v - min) * 8 / (max - min + 1) + 1` for hats that
+   duplicate-usage policy (second X/Y/Slider gets the next free axis; the X52 turned out not
+   to need it, see the table above), and Linux's general hat formula `(v - min) * 8 / (max - min + 1) + 1` for hats that
    are not 4- or 8-position. Also add Simulation usage 0xC8 (Steering).
 3. **A pre-parse descriptor hook** (the equivalent of Linux `report_fixup`): VID:PID plus
    descriptor length → byte patches or a replacement descriptor, seeded with the blobs from
@@ -122,7 +125,7 @@ small descriptor/decoder fix; *vendor driver* = needs code outside the HID class
    the usages are"). Only after 1–6, and only as a build-time generated table.
 
 Before any of this, the test corpus should grow with real descriptors (T.16000M, Extreme 3D
-Pro, X52 Pro, Warthog throttle, DualShock 4) so that failures can be attributed to the parser
+Pro, X52 Pro, Warthog throttle, DualShock 4; the X52 075C is in since the profile was added) so that failures can be attributed to the parser
 limits rather than to a missing database entry. The vendored driver's 2048-byte descriptor cap
 (Linux allows 4096) is another limit to revisit once such descriptors are collected.
 

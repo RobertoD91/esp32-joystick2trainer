@@ -8,6 +8,8 @@
 #include "fixtures/sidewinder_ffb2_descriptor.hpp"
 #include "hid/joystick_decoder.hpp"
 #include "hid/report_descriptor.hpp"
+#include "rc/mapping.hpp"
+#include "rc/profiles.hpp"
 
 using namespace hid;
 
@@ -492,6 +494,76 @@ static void test_x52_decode_report() {
     TEST_ASSERT_EQUAL_HEX32(0, s.buttons);
 }
 
+static void test_x52_profile_end_to_end() {
+    // Real descriptor -> decoder -> built-in X52 profile -> RC channels (microseconds).
+    ParsedDescriptor d;
+    parse(fixtures::kSaitekX52Descriptor, fixtures::kSaitekX52DescriptorLen, d);
+    JoystickDecoder dec;
+    TEST_ASSERT_TRUE(dec.configure(d));
+    const rc::DeviceProfile* profile = rc::findProfile(0x06A3, 0x075C);
+    TEST_ASSERT_NOT_NULL(profile);
+    const rc::MappingConfig mapping = profile->mapping();
+    // Every axis the profile uses is one the decoder binds on this device.
+    for (const rc::ChannelConfig& c : mapping.ch) {
+        if (c.source == rc::SourceType::Axis) {
+            TEST_ASSERT_TRUE(dec.axisBinding(static_cast<rc::Axis>(c.index)).present);
+        }
+    }
+    rc::Mapper mapper;
+    rc::InputState s;
+    uint8_t report[14];
+
+    // Stick right, stick pushed forward (Y = 0), throttle fully forward (Z = 0), twist right,
+    // trigger pressed, hat up (1 = N).
+    X52Raw raw;
+    raw.x = 2047;
+    raw.y = 0;
+    raw.z = 0;
+    raw.rz = 1023;
+    raw.buttons = 1u;
+    raw.hat = 1;
+    packX52(raw, report);
+    TEST_ASSERT_TRUE(dec.decode(report, sizeof(report), s));
+    rc::Frame f = mapper.map(s, mapping);
+    TEST_ASSERT_EQUAL_UINT16(2000, f.us[0]);  // aileron right
+    TEST_ASSERT_EQUAL_UINT16(2000, f.us[1]);  // elevator: stick forward = high
+    TEST_ASSERT_EQUAL_UINT16(2000, f.us[2]);  // throttle forward = full
+    TEST_ASSERT_EQUAL_UINT16(2000, f.us[3]);  // rudder right
+    TEST_ASSERT_EQUAL_UINT16(2000, f.us[4]);  // trigger
+    TEST_ASSERT_EQUAL_UINT16(1000, f.us[5]);  // FIRE released
+    TEST_ASSERT_EQUAL_UINT16(1500, f.us[6]);  // hat X centre
+    TEST_ASSERT_EQUAL_UINT16(2000, f.us[7]);  // hat Y up
+
+    // Opposite extremes, throttle at idle (lever back, Z = 255).
+    raw = X52Raw{};
+    raw.x = 0;
+    raw.y = 2047;
+    raw.z = 255;
+    raw.rz = 0;
+    packX52(raw, report);
+    TEST_ASSERT_TRUE(dec.decode(report, sizeof(report), s));
+    f = mapper.map(s, mapping);
+    TEST_ASSERT_EQUAL_UINT16(1000, f.us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1000, f.us[1]);
+    TEST_ASSERT_EQUAL_UINT16(1000, f.us[2]);
+    TEST_ASSERT_EQUAL_UINT16(1000, f.us[3]);
+
+    // Centred stick with sensor noise inside the dead bands; throttle half way is exact (no
+    // dead band on the lever).
+    raw = X52Raw{};
+    raw.x = 1024 + 15;  // ~1.5 % of half travel
+    raw.y = 1023 - 15;
+    raw.rz = 512 + 20;  // ~3.9 %: inside the twist's 5 % dead band
+    raw.z = 64;         // a quarter of the travel from the front: 75 % throttle
+    packX52(raw, report);
+    TEST_ASSERT_TRUE(dec.decode(report, sizeof(report), s));
+    f = mapper.map(s, mapping);
+    TEST_ASSERT_EQUAL_UINT16(1500, f.us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, f.us[1]);
+    TEST_ASSERT_EQUAL_UINT16(1500, f.us[3]);
+    TEST_ASSERT_UINT16_WITHIN(3, 1749, f.us[2]);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_ffb2_descriptor_parses);
@@ -508,5 +580,6 @@ int main() {
     RUN_TEST(test_x52_descriptor_parses);
     RUN_TEST(test_x52_decoder_bindings);
     RUN_TEST(test_x52_decode_report);
+    RUN_TEST(test_x52_profile_end_to_end);
     return UNITY_END();
 }

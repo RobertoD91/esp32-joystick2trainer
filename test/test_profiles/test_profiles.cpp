@@ -17,6 +17,8 @@ void tearDown() {}
 namespace {
 constexpr uint16_t kSideWinderVid = 0x045E;
 constexpr uint16_t kSideWinderPid = 0x001B;
+constexpr uint16_t kX52Vid = 0x06A3;
+constexpr uint16_t kX52Pid = 0x075C;
 constexpr uint16_t kUnknownVid = 0x1234;
 constexpr uint16_t kUnknownPid = 0x5678;
 }  // namespace
@@ -172,6 +174,62 @@ static void test_switching_between_profiled_devices() {
     }
 }
 
+static void test_saitek_x52_profile() {
+    const DeviceProfile* p = findProfile(kX52Vid, kX52Pid);
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_STRING("saitek-x52", p->name);
+    TEST_ASSERT_EQUAL_PTR(p, findProfileByName("saitek-x52"));
+    // The X52 Pro (0762) and the 0255 model have other descriptors: not covered by this row.
+    TEST_ASSERT_NULL(findProfile(kX52Vid, 0x0762));
+    TEST_ASSERT_NULL(findProfile(kX52Vid, 0x0255));
+
+    const MappingConfig m = p->mapping();
+    // AETR: stick X, stick Y (inverted), throttle lever Z (inverted), stick twist Rz.
+    TEST_ASSERT_EQUAL(SourceType::Axis, m.ch[0].source);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Axis::X), m.ch[0].index);
+    TEST_ASSERT_FALSE(m.ch[0].invert);
+    TEST_ASSERT_EQUAL_UINT8(2, m.ch[0].deadband_pct);
+    TEST_ASSERT_EQUAL(SourceType::Axis, m.ch[1].source);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Axis::Y), m.ch[1].index);
+    TEST_ASSERT_TRUE(m.ch[1].invert);
+    TEST_ASSERT_EQUAL(SourceType::Axis, m.ch[2].source);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Axis::Z), m.ch[2].index);
+    TEST_ASSERT_TRUE(m.ch[2].invert);
+    TEST_ASSERT_EQUAL_UINT8(0, m.ch[2].deadband_pct);
+    TEST_ASSERT_EQUAL_UINT16(kUsMin, m.ch[2].failsafe_us);  // throttle low on failsafe
+    TEST_ASSERT_EQUAL(SourceType::Axis, m.ch[3].source);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Axis::Rz), m.ch[3].index);
+    TEST_ASSERT_FALSE(m.ch[3].invert);
+    TEST_ASSERT_EQUAL_UINT8(5, m.ch[3].deadband_pct);
+    // Channels 5..16 as in the generic mapping.
+    const MappingConfig g = genericMapping();
+    for (std::size_t ch = 4; ch < kMaxChannels; ++ch) {
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(g.ch[ch].source), static_cast<uint8_t>(m.ch[ch].source));
+        TEST_ASSERT_EQUAL_UINT8(g.ch[ch].index, m.ch[ch].index);
+        TEST_ASSERT_EQUAL_UINT16(g.ch[ch].failsafe_us, m.ch[ch].failsafe_us);
+    }
+    TEST_ASSERT_FALSE(sameMapping(m, g));
+    TEST_ASSERT_EQUAL_STRING("saitek-x52", builtinMappingName(m));
+}
+
+static void test_x52_replaces_the_generic_mapping_and_back() {
+    // Factory configuration, X52 plugged in: its profile is applied.
+    ProfileSelection sel = selectMapping(defaultConfig().mapping, kX52Vid, kX52Pid);
+    TEST_ASSERT_NOT_NULL(sel.profile);
+    TEST_ASSERT_TRUE(sel.apply);
+    TEST_ASSERT_FALSE(sel.custom_kept);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Axis::Z), sel.mapping.ch[2].index);
+    // Then the SideWinder: back to its (generic) mapping.
+    sel = selectMapping(sel.mapping, kSideWinderVid, kSideWinderPid);
+    TEST_ASSERT_TRUE(sel.apply);
+    TEST_ASSERT_TRUE(sameMapping(sel.mapping, genericMapping()));
+    // A tuned X52 mapping (expo on the ailerons) survives a reconnection and other sticks.
+    MappingConfig tuned = findProfile(kX52Vid, kX52Pid)->mapping();
+    tuned.ch[0].expo_pct = 25;
+    TEST_ASSERT_FALSE(selectMapping(tuned, kX52Vid, kX52Pid).apply);
+    TEST_ASSERT_TRUE(selectMapping(tuned, kSideWinderVid, kSideWinderPid).custom_kept);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_table_is_consistent);
@@ -182,5 +240,7 @@ int main() {
     RUN_TEST(test_unknown_device_keeps_or_restores_the_generic_mapping);
     RUN_TEST(test_custom_mapping_is_kept_for_a_profiled_device);
     RUN_TEST(test_switching_between_profiled_devices);
+    RUN_TEST(test_saitek_x52_profile);
+    RUN_TEST(test_x52_replaces_the_generic_mapping_and_back);
     return UNITY_END();
 }

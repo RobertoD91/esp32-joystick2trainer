@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Built-in device profiles keyed on USB VID:PID (`lib/rc_core/src/profiles.cpp`): a known
+  joystick gets its own channel mapping when it is connected, everything else the generic
+  (factory) mapping. A mapping customised with `set chN.*` is never replaced; the change is
+  in RAM until `save`. New console command `profile` (`profile list`, `profile apply [name]`),
+  `status` shows the live mapping and the device's profile. No change to the stored
+  configuration layout.
+- Saitek X52 Flight Control System (06A3:075C) profile `saitek-x52`: ailerons stick X,
+  elevator stick Y (inverted), throttle lever Z (inverted, no dead band), rudder stick twist Rz
+  (5 % dead band), buttons and hat as in the generic mapping. Directions from FlightGear's X52
+  file and the Saitek-X52-PPM project; not yet bench-tested.
+- The X52's report descriptor (119 bytes, published identically in Launchpad bug 492056 and
+  libx52 issue #21) is a test fixture, with an end-to-end test from raw report to channels.
+
 - `hardware/`: JR bay module prototype board (KiCad 7 project generated from `hardware/scripts/design.py`, Gerbers, pick-and-place, BOM, DRC report, OpenSCAD case in a standard and a lite variant) and the `esp32s3-module` PlatformIO environment (status LED on GPIO38). Not yet built or tested.
 - Force feedback for USB HID PID joysticks: the firmware creates and runs the centring
   spring (configurable strength, gain and dead band through `ffb.*`), decodes the PID state

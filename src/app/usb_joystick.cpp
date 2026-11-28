@@ -4,9 +4,11 @@
 #include <cstring>
 #include <cwchar>
 
+#include "app/config_store.hpp"
 #include "app/ffb.hpp"
 #include "app/input_hub.hpp"
 #include "esp_log.h"
+#include "rc/profiles.hpp"
 #include "usb/usb_host.h"
 
 namespace app {
@@ -27,7 +29,7 @@ void wideToUtf8(const wchar_t* in, char* out, std::size_t out_len) {
 }
 }  // namespace
 
-UsbJoystick::UsbJoystick(InputHub& hub) : hub_(hub) {}
+UsbJoystick::UsbJoystick(InputHub& hub, ConfigStore& config) : hub_(hub), config_(config) {}
 
 void UsbJoystick::start() {
     events_ = xQueueCreate(8, sizeof(Event));
@@ -125,6 +127,8 @@ void UsbJoystick::onDeviceConnected(hid_host_device_handle_t handle) {
         hid_host_device_close(handle);
         return;
     }
+    // Before the first report, so that it is already mapped with the device's profile.
+    applyProfile();
     // Ask for continuous reports (some devices only report on change otherwise).
     // Not all devices support it; failure is harmless.
     err = hid_class_request_set_idle(handle, 0, 0);
@@ -194,6 +198,27 @@ bool UsbJoystick::adoptDevice(hid_host_device_handle_t handle) {
     info.valid = true;
     info_ = info;
     return true;
+}
+
+void UsbJoystick::applyProfile() {
+    const rc::Config cfg = config_.get();
+    const rc::ProfileSelection sel = rc::selectMapping(cfg.mapping, info_.vid, info_.pid);
+    info_.profile = sel.profile != nullptr ? sel.profile->name : nullptr;
+    if (sel.profile != nullptr) {
+        ESP_LOGI(TAG, "built-in profile '%s' (%s)", sel.profile->name, sel.profile->description);
+    }
+    if (sel.apply && config_.replaceMapping(cfg.mapping, sel.mapping)) {
+        info_.mapping_action = MappingAction::Applied;
+        ESP_LOGI(TAG, "channel mapping '%s' applied (RAM only, 'save' to keep it)", sel.target_name);
+    } else if (sel.apply || sel.custom_kept) {
+        // A console change can race with the connection: never overwrite it.
+        info_.mapping_action = MappingAction::CustomKept;
+        ESP_LOGW(TAG, "custom channel mapping kept; 'profile apply' loads the '%s' mapping for this device",
+                 sel.target_name);
+    } else {
+        info_.mapping_action = MappingAction::AlreadyActive;
+        ESP_LOGI(TAG, "channel mapping '%s' already active", sel.target_name);
+    }
 }
 
 void UsbJoystick::interfaceEventCallback(hid_host_device_handle_t handle, const hid_host_interface_event_t event,

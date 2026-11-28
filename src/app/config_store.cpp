@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "rc/profiles.hpp"
 
 namespace app {
 
@@ -134,6 +135,15 @@ void ConfigStore::set(const rc::Config& cfg) {
     Lock lock(mutex_);
     config_ = cfg;
     config_.version = rc::kConfigVersion;
+}
+
+bool ConfigStore::replaceMapping(const rc::MappingConfig& expected, const rc::MappingConfig& replacement) {
+    Lock lock(mutex_);
+    if (!rc::sameMapping(config_.mapping, expected)) {
+        return false;
+    }
+    config_.mapping = replacement;
+    return true;
 }
 
 void ConfigStore::copyMapping(rc::MappingConfig& mapping, bool& log_input) const {

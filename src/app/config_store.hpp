@@ -22,6 +22,10 @@ public:
     /// Replace the live configuration (not persisted until save()).
     void set(const rc::Config& cfg);
 
+    /// Replace the channel mapping only if the live one still equals `expected` (compare and
+    /// swap, so a concurrent console change is never overwritten). Not persisted until save().
+    bool replaceMapping(const rc::MappingConfig& expected, const rc::MappingConfig& replacement);
+
     /// Cheap partial copies for the hot paths.
     void copyMapping(rc::MappingConfig& mapping, bool& log_input) const;
     void copyFailsafe(rc::FailsafeMode& mode, uint32_t& timeout_ms, rc::MappingConfig& mapping) const;

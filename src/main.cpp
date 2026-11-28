@@ -27,7 +27,7 @@ extern "C" void app_main(void) {
     static app::InputHub hub(config);
     static app::SbusOutput sbus(config, hub);
     static app::CppmOutput cppm(config, hub);
-    static app::UsbJoystick usb(hub);
+    static app::UsbJoystick usb(hub, config);
     static app::FfbController ffb(config);
     static app::StatusLed led(config, hub);
     static app::ConsoleContext console_ctx{&config, &hub, &usb, &sbus, &cppm, &ffb};

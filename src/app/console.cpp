@@ -18,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rc/config_kv.hpp"
+#include "rc/profiles.hpp"
 
 namespace app {
 
@@ -123,6 +124,13 @@ int cmdStatus(int, char**) {
                     static_cast<unsigned long>(g_ctx->usb->rejectedReports()),
                     static_cast<long long>((esp_timer_get_time() - g_ctx->hub->lastReportTimeUs()) / 1000));
     }
+    const char* mapping_name = rc::builtinMappingName(cfg.mapping);
+    std::printf("mapping    : %s%s\n", mapping_name != nullptr ? mapping_name : "custom",
+                mapping_name != nullptr ? " (built-in)" : "");
+    if (info.valid) {
+        std::printf("  profile  : %s%s\n", info.profile != nullptr ? info.profile : rc::kGenericProfileName,
+                    info.mapping_action == MappingAction::CustomKept ? " (not applied: custom mapping kept)" : "");
+    }
     std::printf("input valid: %s\n", g_ctx->hub->inputValid() ? "yes" : "no (failsafe)");
     std::printf("failsafe   : %s\n", rc::failsafeModeName(cfg.failsafe));
     std::printf("sbus       : %s, GPIO%d, %lu frames sent\n", g_ctx->sbus->running() ? "running" : "off", cfg.sbus.gpio,
@@ -182,6 +190,73 @@ int cmdHid(int, char**) {
     }
     std::printf("  hat: %s, buttons: %u\n", dec.hatBinding().present ? "yes" : "no",
                 static_cast<unsigned>(dec.buttonCount()));
+    return 0;
+}
+
+void printProfileLine(const char* name, uint16_t vid, uint16_t pid, const char* description, bool live) {
+    if (vid == 0 && pid == 0) {
+        std::printf("  %c %-18s  any        %s\n", live ? '*' : ' ', name, description);
+    } else {
+        std::printf("  %c %-18s  %04X:%04X  %s\n", live ? '*' : ' ', name, vid, pid, description);
+    }
+}
+
+int cmdProfile(int argc, char** argv) {
+    const DeviceInfo info = g_ctx->usb->deviceInfo();
+    rc::Config cfg = g_ctx->config->get();
+    const char* live = rc::builtinMappingName(cfg.mapping);
+
+    if (argc >= 2 && std::strcmp(argv[1], "list") == 0) {
+        // Marked by content: identical mappings (the SideWinder's is the generic one) are all live.
+        std::printf("built-in mappings (* = identical to the live mapping):\n");
+        printProfileLine(rc::kGenericProfileName, 0, 0, "devices without a profile (factory default)",
+                         rc::sameMapping(cfg.mapping, rc::genericMapping()));
+        for (std::size_t i = 0; i < rc::profileCount(); ++i) {
+            const rc::DeviceProfile& p = rc::profileAt(i);
+            printProfileLine(p.name, p.vid, p.pid, p.description, rc::sameMapping(cfg.mapping, p.mapping()));
+        }
+        return 0;
+    }
+
+    if (argc >= 2 && std::strcmp(argv[1], "apply") == 0) {
+        const char* name = argc >= 3 ? argv[2] : nullptr;
+        if (name == nullptr) {
+            if (!info.valid) {
+                std::printf("no joystick connected: use 'profile apply <name>' (see 'profile list')\n");
+                return 1;
+            }
+            name = info.profile != nullptr ? info.profile : rc::kGenericProfileName;
+        }
+        if (std::strcmp(name, rc::kGenericProfileName) == 0) {
+            cfg.mapping = rc::genericMapping();
+        } else {
+            const rc::DeviceProfile* p = rc::findProfileByName(name);
+            if (p == nullptr) {
+                std::printf("unknown profile '%s' (see 'profile list')\n", name);
+                return 1;
+            }
+            cfg.mapping = p->mapping();
+        }
+        g_ctx->config->set(cfg);
+        std::printf("channel mapping '%s' loaded (not saved yet; 'show ch' to review, 'save' to keep it)\n", name);
+        return 0;
+    }
+
+    if (argc >= 2) {
+        std::printf("usage: profile [list | apply [name]]\n");
+        return 1;
+    }
+
+    std::printf("live mapping: %s\n", live != nullptr ? live : "custom (changed with 'set chN.*')");
+    if (!info.valid) {
+        std::printf("joystick    : none\n");
+        return 0;
+    }
+    std::printf("joystick    : %04X:%04X \"%s\", profile %s\n", info.vid, info.pid, info.product,
+                info.profile != nullptr ? info.profile : "none (generic mapping)");
+    if (info.mapping_action == MappingAction::CustomKept) {
+        std::printf("              custom mapping kept on connection; 'profile apply' loads the device's one\n");
+    }
     return 0;
 }
 
@@ -310,6 +385,8 @@ void startConsole(ConsoleContext* ctx) {
     registerCommand("defaults", "Restore factory defaults", nullptr, &cmdDefaults);
     registerCommand("status", "Joystick, outputs and current channel values", nullptr, &cmdStatus);
     registerCommand("hid", "Dump the parsed HID report descriptor and axis bindings", nullptr, &cmdHid);
+    registerCommand("profile", "Built-in device mappings: show the one in use, 'profile list', 'profile apply [name]'",
+                    "[list|apply [name]]", &cmdProfile);
     registerCommand("monitor", "Print live input and channels for N seconds", "[seconds]", &cmdMonitor);
     registerCommand("ffb", "Force feedback status, 'ffb test [ms]' vibration test, 'ffb apply'", "[test [ms]|apply]",
                     &cmdFfb);

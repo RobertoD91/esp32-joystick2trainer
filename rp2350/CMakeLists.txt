@@ -92,11 +92,12 @@ target_include_directories(j2t_rp2350 PRIVATE
     ${J2T_ROOT}/lib/rc_core/include)
 
 # Compile-time defaults (everything except the USB pins can be changed from the console).
-#   SBUS on GPIO28 and CPPM on GPIO29: header pins 14 and 15, next to 3V3 and GND.
+#   SBUS on GPIO0 and CPPM on GPIO1: header pins 1 and 2. GPIO0-25 are 5 V tolerant,
+#   GPIO26-29 (the ADC pins) are not, so the outputs default to the low pins.
 #   Status LED: the on-board WS2812 on GPIO16.
 target_compile_definitions(j2t_rp2350 PRIVATE
-    J2T_SBUS_GPIO=28
-    J2T_CPPM_GPIO=29
+    J2T_SBUS_GPIO=0
+    J2T_CPPM_GPIO=1
     J2T_LED_GPIO=16
     J2T_SBUS_PERIOD_US=14000
     J2T_CPPM_CHANNELS=8

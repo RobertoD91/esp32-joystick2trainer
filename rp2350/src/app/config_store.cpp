@@ -16,10 +16,14 @@ namespace {
 
 const char* TAG = "config";
 
-// Two sectors at the end of the 2 MB flash, written alternately: a save never erases the
+// Two sectors near the end of the 2 MB flash, written alternately: a save never erases the
 // record it replaces, so a power loss during 'save' keeps the previous configuration.
+// The very last sector is left alone: on A2 silicon (erratum RP2350-E10) copying a UF2 file
+// to the bootloader drive erases it, because of the workaround block picotool adds to every
+// UF2 built with PICO_RP2350_A2_SUPPORTED (the default for this board). Units with A2 chips
+// are in circulation.
 constexpr uint32_t kSlotCount = 2;
-constexpr uint32_t kFirstSlotOffset = PICO_FLASH_SIZE_BYTES - kSlotCount * FLASH_SECTOR_SIZE;
+constexpr uint32_t kFirstSlotOffset = PICO_FLASH_SIZE_BYTES - (kSlotCount + 1) * FLASH_SECTOR_SIZE;
 constexpr uint32_t kMagic = 0x4354324Au;  // "J2TC"
 constexpr uint32_t kFlagPinned = 1u << 0;
 

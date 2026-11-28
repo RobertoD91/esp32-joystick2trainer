@@ -101,9 +101,11 @@ small descriptor/decoder fix; *vendor driver* = needs code outside the HID class
    flags not needed so far). One row per known stick:
    default `chN.src`, inversions, dead bands, failsafe values, plus optional quirk flags
    (`duplicate usages → next free axis`, `hat range`, `use report ID n`, `use interface n`).
-   The current factory mapping is, in effect, the SideWinder row. Profiles can be contributed
-   as text (the output of `show ch` on the console) and compiled into a `constexpr` array; a
-   matching row only pre-fills the mapping when no saved configuration exists.
+   The factory mapping is the SideWinder row (`generic`). Profiles can be contributed as text
+   (the output of `show ch` on the console) and are compiled into a `constexpr` array. As
+   implemented, a matching row replaces the live mapping on connection only while that mapping
+   is a built-in one and not pinned: a mapping customised with `set chN.*` or chosen with
+   `profile apply <name>` is kept (see [Built-in mappings](configuration.md#built-in-mappings-device-profiles)).
 2. **Three generic-decoder improvements Linux has and this decoder lacks**: honour the HID
    *Null state* flag on axes (skip out-of-range values instead of clamping), a general
    duplicate-usage policy (second X/Y/Slider gets the next free axis; the X52 turned out not

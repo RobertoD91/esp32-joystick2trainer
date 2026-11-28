@@ -2,11 +2,14 @@
 // Live configuration with NVS persistence.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "rc/config.hpp"
+#include "rc/config_kv.hpp"
+#include "rc/profiles.hpp"
 
 namespace app {
 
@@ -22,9 +25,20 @@ public:
     /// Replace the live configuration (not persisted until save()).
     void set(const rc::Config& cfg);
 
-    /// Replace the channel mapping only if the live one still equals `expected` (compare and
-    /// swap, so a concurrent console change is never overwritten). Not persisted until save().
-    bool replaceMapping(const rc::MappingConfig& expected, const rc::MappingConfig& replacement);
+    /// Change one key (rc::kv) on the live configuration, under the lock, so that concurrent
+    /// writers (console, device profile selection) never undo each other. Not persisted.
+    rc::kv::Result setKey(const char* key, const char* value, char* err, std::size_t err_len);
+
+    /// Replace the channel mapping. `pinned` = the user chose it explicitly: automatic profile
+    /// selection keeps it (see rc::selectMapping). Not persisted until save().
+    void setMapping(const rc::MappingConfig& mapping, bool pinned);
+    /// Pinned flag of the live mapping (persisted by save() in its own NVS key).
+    bool mappingPinned() const;
+    void setMappingPinned(bool pinned);
+
+    /// Choose the mapping for a connected device and apply it, atomically with respect to the
+    /// other setters. Returns the decision (sel.apply = the live mapping was replaced).
+    rc::ProfileSelection selectDeviceMapping(uint16_t vid, uint16_t pid);
 
     /// Cheap partial copies for the hot paths.
     void copyMapping(rc::MappingConfig& mapping, bool& log_input) const;
@@ -44,8 +58,11 @@ public:
 private:
     bool readBlob(rc::Config& out);
 
+    bool readPinned();
+
     mutable SemaphoreHandle_t mutex_ = nullptr;
     rc::Config config_ = rc::defaultConfig();
+    bool mapping_pinned_ = false;
     bool loaded_from_nvs_ = false;
 };
 

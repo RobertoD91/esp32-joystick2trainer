@@ -15,16 +15,18 @@ start-up; everything else takes effect immediately.
 | `help` | list commands |
 | `status` | joystick (VID:PID, product), report statistics, outputs, current channels |
 | `hid` | dump the parsed report descriptor fields and the axis/hat/button bindings |
-| `profile` | the live channel mapping (a built-in one or `custom`) and the connected device's profile |
+| `profile` | the live channel mapping (a built-in one or `custom`, and whether it is pinned) and the connected device's profile |
 | `profile list` | the built-in mappings with their VID:PID; `*` marks those identical to the live mapping |
-| `profile apply [name]` | load a built-in mapping in RAM: the connected device's own when no name is given, `generic`, or a profile name from `profile list`. `save` keeps it |
+| `profile apply` | load the connected device's own mapping and select automatically again (unpins) |
+| `profile apply <name>` | load a built-in mapping by name (`generic` or a name from `profile list`) and **pin** it: connecting a device no longer replaces it |
+| `profile auto` | unpin: from now on a built-in mapping follows the connected device (applied at once if one is connected) |
 | `monitor [seconds]` | print live input state and channels five times per second |
 | `show [prefix]` | print all keys or those starting with `prefix` (`show ch1.`, `show sbus`) |
 | `get <key>` | print one key |
 | `set <key> <value>` | change one key |
 | `save` | write the configuration to NVS |
-| `load` | discard unsaved changes and reload from NVS |
-| `defaults` | factory defaults in RAM and erase the stored configuration |
+| `load` | discard unsaved changes and reload from NVS (then the connected device's profile is selected again) |
+| `defaults` | factory defaults in RAM and erase the stored configuration (unpins; then the connected device's profile is selected again) |
 | `ffb` | force feedback status (PID device, transport, actuator power, spring, last error) |
 | `ffb test [ms]` | play a sine vibration for `ms` milliseconds (default 600) |
 | `ffb apply` | re-send the spring/gain settings to the device |
@@ -116,7 +118,7 @@ The channel mapping (`chN.*`) depends on the joystick. A few known devices have 
 **profile**, recognised by their USB VID:PID; every other device uses the **generic** mapping,
 which is also the factory default.
 
-When a joystick is connected:
+When a joystick is connected (and after `defaults`, `load` and `profile auto`):
 
 - if the live mapping is one of the built-in ones (generic or any profile) and is not the
   device's own, it is replaced by the device's mapping (its profile, or the generic one for a
@@ -124,9 +126,14 @@ When a joystick is connected:
 - if the live mapping was changed with `set chN.…` (it matches no built-in mapping), it is
   **kept**, whatever the device. The console log and `status` say so, and `profile apply`
   loads the device's mapping on request.
+- if the live mapping was chosen by name with `profile apply <name>`, it is **pinned** and
+  kept as well, whatever the device, until `profile auto`, `profile apply` (no name) or
+  `defaults`. Use this to give a stick without a profile one of the built-in mappings (for
+  example `profile apply saitek-x52` for a similar HOTAS). `save` stores the pin with the rest
+  of the configuration.
 
 So with factory settings you can swap between the sticks below without touching the console,
-and a tuned mapping (expo, trims, other buttons) is never lost. The rest of the configuration
+and a tuned or explicitly chosen mapping is never lost to a reconnection. The rest of the configuration
 (SBUS/CPPM, failsafe, force feedback) is not part of a profile.
 
 | Profile | VID:PID | Device |

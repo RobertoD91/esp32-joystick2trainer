@@ -201,22 +201,20 @@ bool UsbJoystick::adoptDevice(hid_host_device_handle_t handle) {
 }
 
 void UsbJoystick::applyProfile() {
-    const rc::Config cfg = config_.get();
-    const rc::ProfileSelection sel = rc::selectMapping(cfg.mapping, info_.vid, info_.pid);
+    const rc::ProfileSelection sel = config_.selectDeviceMapping(info_.vid, info_.pid);
     info_.profile = sel.profile != nullptr ? sel.profile->name : nullptr;
     if (sel.profile != nullptr) {
         ESP_LOGI(TAG, "built-in profile '%s' (%s)", sel.profile->name, sel.profile->description);
     }
-    if (sel.apply && config_.replaceMapping(cfg.mapping, sel.mapping)) {
-        info_.mapping_action = MappingAction::Applied;
+    if (sel.apply) {
         ESP_LOGI(TAG, "channel mapping '%s' applied (RAM only, 'save' to keep it)", sel.target_name);
-    } else if (sel.apply || sel.custom_kept) {
-        // A console change can race with the connection: never overwrite it.
-        info_.mapping_action = MappingAction::CustomKept;
+    } else if (sel.custom_kept) {
         ESP_LOGW(TAG, "custom channel mapping kept; 'profile apply' loads the '%s' mapping for this device",
                  sel.target_name);
+    } else if (sel.pinned_kept) {
+        ESP_LOGW(TAG, "pinned channel mapping kept; 'profile auto' switches to the '%s' mapping for this device",
+                 sel.target_name);
     } else {
-        info_.mapping_action = MappingAction::AlreadyActive;
         ESP_LOGI(TAG, "channel mapping '%s' already active", sel.target_name);
     }
 }

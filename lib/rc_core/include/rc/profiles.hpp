@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Built-in device profiles: a default channel mapping per known joystick, selected by USB
 // VID:PID when the device is connected. Unknown devices get the generic mapping. A mapping the
-// user has customised (one that matches no built-in mapping) is never replaced automatically.
+// user has customised (one that matches no built-in mapping), or a built-in one the user chose
+// explicitly ("pinned"), is never replaced automatically.
 #pragma once
 
 #include <cstddef>
@@ -53,13 +54,19 @@ struct ProfileSelection {
     const char* target_name = kGenericProfileName;
     /// The live mapping is custom: it is kept even though it differs from the target.
     bool custom_kept = false;
+    /// The live mapping is a built-in one the user pinned: it is kept although it differs.
+    bool pinned_kept = false;
     /// Replace the live mapping with `mapping`.
     bool apply = false;
     MappingConfig mapping{};
 };
 
 /// Decide the mapping for a newly connected device. The live mapping is replaced only when it
-/// is one of the built-in mappings (generic or any profile) and differs from the device's.
-ProfileSelection selectMapping(const MappingConfig& current, uint16_t vid, uint16_t pid);
+/// is one of the built-in mappings (generic or any profile), differs from the device's and is
+/// not `pinned` (chosen explicitly by the user).
+ProfileSelection selectMapping(const MappingConfig& current, uint16_t vid, uint16_t pid, bool pinned = false);
+
+/// The mapping a device should use: its profile's, or the generic one.
+MappingConfig deviceMapping(uint16_t vid, uint16_t pid);
 
 }  // namespace rc

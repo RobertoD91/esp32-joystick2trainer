@@ -21,13 +21,6 @@ class InputHub;
 class FfbController;
 class ConfigStore;
 
-/// What happened to the live channel mapping when the device was connected.
-enum class MappingAction : uint8_t {
-    AlreadyActive,  ///< the device's built-in mapping was already in place
-    Applied,        ///< the device's built-in mapping replaced another built-in one
-    CustomKept,     ///< the user's own mapping was kept (see `profile apply`)
-};
-
 struct DeviceInfo {
     bool valid = false;
     uint16_t vid = 0;
@@ -39,7 +32,6 @@ struct DeviceInfo {
     hid::ParseResult parse_result = hid::ParseResult::NoInputFields;
     /// Built-in profile of the device (rc/profiles.hpp), nullptr when it uses the generic one.
     const char* profile = nullptr;
-    MappingAction mapping_action = MappingAction::AlreadyActive;
 };
 
 class UsbJoystick {

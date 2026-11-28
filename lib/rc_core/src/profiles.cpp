@@ -155,16 +155,25 @@ const char* builtinMappingName(const MappingConfig& mapping) {
     return nullptr;
 }
 
-ProfileSelection selectMapping(const MappingConfig& current, uint16_t vid, uint16_t pid) {
+MappingConfig deviceMapping(uint16_t vid, uint16_t pid) {
+    const DeviceProfile* p = findProfile(vid, pid);
+    return p != nullptr ? p->mapping() : genericMapping();
+}
+
+ProfileSelection selectMapping(const MappingConfig& current, uint16_t vid, uint16_t pid, bool pinned) {
     ProfileSelection sel;
     sel.profile = findProfile(vid, pid);
     sel.target_name = sel.profile != nullptr ? sel.profile->name : kGenericProfileName;
-    const MappingConfig target = sel.profile != nullptr ? sel.profile->mapping() : genericMapping();
+    const MappingConfig target = deviceMapping(vid, pid);
     if (sameMapping(current, target)) {
         return sel;  // already in place
     }
     if (builtinMappingName(current) == nullptr) {
         sel.custom_kept = true;  // the user's own mapping wins
+        return sel;
+    }
+    if (pinned) {
+        sel.pinned_kept = true;  // a built-in mapping the user chose on purpose
         return sel;
     }
     sel.apply = true;

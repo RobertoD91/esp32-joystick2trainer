@@ -64,14 +64,14 @@ int cmdSet(int argc, char** argv) {
         std::printf("usage: set <key> <value>   (see 'show' for the keys)\n");
         return 1;
     }
-    rc::Config cfg = g_ctx->config->get();
     char err[64] = {0};
-    const rc::kv::Result r = rc::kv::set(cfg, argv[1], argv[2], err, sizeof(err));
+    // Applied under the store's lock: a profile selected at the same moment is not undone.
+    const rc::kv::Result r = g_ctx->config->setKey(argv[1], argv[2], err, sizeof(err));
     if (r != rc::kv::Result::Ok) {
         std::printf("error: %s\n", err);
         return 1;
     }
-    g_ctx->config->set(cfg);
+    const rc::Config cfg = g_ctx->config->get();
     if (std::strncmp(argv[1], "ffb.", 4) == 0 && g_ctx->ffb != nullptr) {
         g_ctx->ffb->applyConfig();
     }
@@ -80,6 +80,34 @@ int cmdSet(int argc, char** argv) {
     std::printf("%s = %s%s\n", argv[1], value,
                 needsReboot(argv[1]) ? "   (takes effect after 'save' and 'reboot')" : "   (not saved yet)");
     return 0;
+}
+
+/// Why the connected device's own mapping is not live (empty when it is).
+const char* deviceMappingNote(const rc::Config& cfg, const DeviceInfo& info, bool pinned) {
+    if (!info.valid || rc::sameMapping(cfg.mapping, rc::deviceMapping(info.vid, info.pid))) {
+        return "";
+    }
+    if (rc::builtinMappingName(cfg.mapping) == nullptr) {
+        return " (not applied: custom mapping kept, 'profile apply' loads the device's)";
+    }
+    if (pinned) {
+        return " (not applied: mapping pinned, 'profile auto' to select by device)";
+    }
+    return " (not applied yet: 'profile apply' or reconnect)";
+}
+
+/// After the live mapping was replaced wholesale ('defaults', 'load'): run the profile
+/// selection again for the connected device, as a reconnection would.
+void reselectDeviceMapping() {
+    const DeviceInfo info = g_ctx->usb->deviceInfo();
+    if (!info.valid) {
+        return;
+    }
+    const rc::ProfileSelection sel = g_ctx->config->selectDeviceMapping(info.vid, info.pid);
+    if (sel.apply) {
+        std::printf("channel mapping '%s' applied for the connected %04X:%04X (RAM only)\n", sel.target_name, info.vid,
+                    info.pid);
+    }
 }
 
 int cmdSave(int, char**) {
@@ -94,6 +122,7 @@ int cmdSave(int, char**) {
 int cmdLoad(int, char**) {
     if (g_ctx->config->load()) {
         std::printf("configuration reloaded from NVS\n");
+        reselectDeviceMapping();
         return 0;
     }
     std::printf("nothing valid stored in NVS\n");
@@ -103,6 +132,7 @@ int cmdLoad(int, char**) {
 int cmdDefaults(int, char**) {
     g_ctx->config->resetToDefaults();
     std::printf("factory defaults restored and stored configuration erased (reboot to apply GPIO changes)\n");
+    reselectDeviceMapping();
     return 0;
 }
 
@@ -125,11 +155,12 @@ int cmdStatus(int, char**) {
                     static_cast<long long>((esp_timer_get_time() - g_ctx->hub->lastReportTimeUs()) / 1000));
     }
     const char* mapping_name = rc::builtinMappingName(cfg.mapping);
-    std::printf("mapping    : %s%s\n", mapping_name != nullptr ? mapping_name : "custom",
-                mapping_name != nullptr ? " (built-in)" : "");
+    const bool pinned = g_ctx->config->mappingPinned();
+    std::printf("mapping    : %s%s%s\n", mapping_name != nullptr ? mapping_name : "custom",
+                mapping_name != nullptr ? " (built-in)" : "", pinned ? ", pinned" : "");
     if (info.valid) {
         std::printf("  profile  : %s%s\n", info.profile != nullptr ? info.profile : rc::kGenericProfileName,
-                    info.mapping_action == MappingAction::CustomKept ? " (not applied: custom mapping kept)" : "");
+                    deviceMappingNote(cfg, info, pinned));
     }
     std::printf("input valid: %s\n", g_ctx->hub->inputValid() ? "yes" : "no (failsafe)");
     std::printf("failsafe   : %s\n", rc::failsafeModeName(cfg.failsafe));
@@ -203,7 +234,8 @@ void printProfileLine(const char* name, uint16_t vid, uint16_t pid, const char* 
 
 int cmdProfile(int argc, char** argv) {
     const DeviceInfo info = g_ctx->usb->deviceInfo();
-    rc::Config cfg = g_ctx->config->get();
+    const rc::Config cfg = g_ctx->config->get();
+    const bool pinned = g_ctx->config->mappingPinned();
     const char* live = rc::builtinMappingName(cfg.mapping);
 
     if (argc >= 2 && std::strcmp(argv[1], "list") == 0) {
@@ -219,44 +251,59 @@ int cmdProfile(int argc, char** argv) {
     }
 
     if (argc >= 2 && std::strcmp(argv[1], "apply") == 0) {
-        const char* name = argc >= 3 ? argv[2] : nullptr;
-        if (name == nullptr) {
+        if (argc < 3) {
+            // The connected device's own mapping, and back to automatic selection.
             if (!info.valid) {
                 std::printf("no joystick connected: use 'profile apply <name>' (see 'profile list')\n");
                 return 1;
             }
-            name = info.profile != nullptr ? info.profile : rc::kGenericProfileName;
+            g_ctx->config->setMapping(rc::deviceMapping(info.vid, info.pid), false);
+            std::printf("channel mapping '%s' loaded for this device, automatic selection on (not saved yet)\n",
+                        info.profile != nullptr ? info.profile : rc::kGenericProfileName);
+            return 0;
         }
+        const char* name = argv[2];
+        rc::MappingConfig mapping;
         if (std::strcmp(name, rc::kGenericProfileName) == 0) {
-            cfg.mapping = rc::genericMapping();
+            mapping = rc::genericMapping();
         } else {
             const rc::DeviceProfile* p = rc::findProfileByName(name);
             if (p == nullptr) {
                 std::printf("unknown profile '%s' (see 'profile list')\n", name);
                 return 1;
             }
-            cfg.mapping = p->mapping();
+            mapping = p->mapping();
         }
-        g_ctx->config->set(cfg);
-        std::printf("channel mapping '%s' loaded (not saved yet; 'show ch' to review, 'save' to keep it)\n", name);
+        // Chosen by name: pinned, so that connecting a device does not replace it.
+        g_ctx->config->setMapping(mapping, true);
+        std::printf(
+            "channel mapping '%s' loaded and pinned: kept whatever device is connected until 'profile auto' "
+            "(not saved yet; 'save' keeps it)\n",
+            name);
+        return 0;
+    }
+
+    if (argc >= 2 && std::strcmp(argv[1], "auto") == 0) {
+        g_ctx->config->setMappingPinned(false);
+        std::printf("automatic selection on: a built-in mapping follows the connected device (not saved yet)\n");
+        reselectDeviceMapping();
         return 0;
     }
 
     if (argc >= 2) {
-        std::printf("usage: profile [list | apply [name]]\n");
+        std::printf("usage: profile [list | apply [name] | auto]\n");
         return 1;
     }
 
-    std::printf("live mapping: %s\n", live != nullptr ? live : "custom (changed with 'set chN.*')");
+    std::printf("live mapping: %s%s\n", live != nullptr ? live : "custom (changed with 'set chN.*')",
+                pinned ? ", pinned ('profile auto' to select by device)" : "");
     if (!info.valid) {
         std::printf("joystick    : none\n");
         return 0;
     }
-    std::printf("joystick    : %04X:%04X \"%s\", profile %s\n", info.vid, info.pid, info.product,
-                info.profile != nullptr ? info.profile : "none (generic mapping)");
-    if (info.mapping_action == MappingAction::CustomKept) {
-        std::printf("              custom mapping kept on connection; 'profile apply' loads the device's one\n");
-    }
+    std::printf("joystick    : %04X:%04X \"%s\", profile %s%s\n", info.vid, info.pid, info.product,
+                info.profile != nullptr ? info.profile : "none (generic mapping)",
+                deviceMappingNote(cfg, info, pinned));
     return 0;
 }
 
@@ -385,8 +432,10 @@ void startConsole(ConsoleContext* ctx) {
     registerCommand("defaults", "Restore factory defaults", nullptr, &cmdDefaults);
     registerCommand("status", "Joystick, outputs and current channel values", nullptr, &cmdStatus);
     registerCommand("hid", "Dump the parsed HID report descriptor and axis bindings", nullptr, &cmdHid);
-    registerCommand("profile", "Built-in device mappings: show the one in use, 'profile list', 'profile apply [name]'",
-                    "[list|apply [name]]", &cmdProfile);
+    registerCommand("profile",
+                    "Built-in device mappings: show the one in use, 'profile list', 'profile apply [name]', "
+                    "'profile auto'",
+                    "[list|apply [name]|auto]", &cmdProfile);
     registerCommand("monitor", "Print live input and channels for N seconds", "[seconds]", &cmdMonitor);
     registerCommand("ffb", "Force feedback status, 'ffb test [ms]' vibration test, 'ffb apply'", "[test [ms]|apply]",
                     &cmdFfb);

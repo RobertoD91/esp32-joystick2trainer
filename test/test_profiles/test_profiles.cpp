@@ -230,6 +230,38 @@ static void test_x52_replaces_the_generic_mapping_and_back() {
     TEST_ASSERT_TRUE(selectMapping(tuned, kSideWinderVid, kSideWinderPid).custom_kept);
 }
 
+static void test_pinned_builtin_mapping_is_kept() {
+    // The user chose the X52 mapping for a stick without a profile and pinned it.
+    const MappingConfig x52 = findProfile(kX52Vid, kX52Pid)->mapping();
+    ProfileSelection sel = selectMapping(x52, kUnknownVid, kUnknownPid, true);
+    TEST_ASSERT_FALSE(sel.apply);
+    TEST_ASSERT_TRUE(sel.pinned_kept);
+    TEST_ASSERT_FALSE(sel.custom_kept);
+    // Without the pin the same situation reverts to the generic mapping.
+    sel = selectMapping(x52, kUnknownVid, kUnknownPid, false);
+    TEST_ASSERT_TRUE(sel.apply);
+    TEST_ASSERT_FALSE(sel.pinned_kept);
+    // A pin on the device's own mapping changes nothing.
+    sel = selectMapping(x52, kX52Vid, kX52Pid, true);
+    TEST_ASSERT_FALSE(sel.apply);
+    TEST_ASSERT_FALSE(sel.pinned_kept);
+    // The generic mapping pinned on an X52 stays.
+    sel = selectMapping(genericMapping(), kX52Vid, kX52Pid, true);
+    TEST_ASSERT_FALSE(sel.apply);
+    TEST_ASSERT_TRUE(sel.pinned_kept);
+    // A custom mapping is reported as custom, pinned or not.
+    MappingConfig custom = x52;
+    custom.ch[1].expo_pct = 20;
+    sel = selectMapping(custom, kSideWinderVid, kSideWinderPid, true);
+    TEST_ASSERT_TRUE(sel.custom_kept);
+    TEST_ASSERT_FALSE(sel.pinned_kept);
+}
+
+static void test_device_mapping() {
+    TEST_ASSERT_TRUE(sameMapping(deviceMapping(kX52Vid, kX52Pid), findProfile(kX52Vid, kX52Pid)->mapping()));
+    TEST_ASSERT_TRUE(sameMapping(deviceMapping(kUnknownVid, kUnknownPid), genericMapping()));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_table_is_consistent);
@@ -242,5 +274,7 @@ int main() {
     RUN_TEST(test_switching_between_profiled_devices);
     RUN_TEST(test_saitek_x52_profile);
     RUN_TEST(test_x52_replaces_the_generic_mapping_and_back);
+    RUN_TEST(test_pinned_builtin_mapping_is_kept);
+    RUN_TEST(test_device_mapping);
     return UNITY_END();
 }

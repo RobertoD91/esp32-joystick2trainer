@@ -9,10 +9,12 @@ All notable changes to this project are documented here. The format follows
 
 - Built-in device profiles keyed on USB VID:PID (`lib/rc_core/src/profiles.cpp`): a known
   joystick gets its own channel mapping when it is connected, everything else the generic
-  (factory) mapping. A mapping customised with `set chN.*` is never replaced; the change is
-  in RAM until `save`. New console command `profile` (`profile list`, `profile apply [name]`),
-  `status` shows the live mapping and the device's profile. No change to the stored
-  configuration layout.
+  (factory) mapping. A mapping customised with `set chN.*`, or chosen by name with
+  `profile apply <name>` (which pins it, stored in its own NVS key), is never replaced; the
+  change is in RAM until `save`. New console command `profile` (`profile list`,
+  `profile apply [name]`, `profile auto`); `status` shows the live mapping and the device's
+  profile; `defaults` and `load` select the connected device's profile again. No change to the
+  stored configuration blob layout.
 - Saitek X52 Flight Control System (06A3:075C) profile `saitek-x52`: ailerons stick X,
   elevator stick Y (inverted), throttle lever Z (inverted, no dead band), rudder stick twist Rz
   (5 % dead band), buttons and hat as in the generic mapping. Directions from FlightGear's X52
@@ -47,6 +49,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Console `set` changes a single key under the configuration lock instead of writing back a
+  whole copy of the configuration, so it can no longer undo a change made at the same moment
+  by another task (such as the profile selection when a joystick is connected).
 - Vendored HID driver: an output report that timed out or was rejected (STALL) left the OUT
   endpoint unusable until re-plug; the endpoint is now recovered and the OUT endpoint is
   quiesced when the interface is stopped or closed. The submit path runs under the driver's

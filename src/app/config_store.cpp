@@ -15,6 +15,8 @@ namespace {
 const char* TAG = "config";
 constexpr const char* kNamespace = "j2t";
 constexpr const char* kKey = "cfg";
+// Kept out of the rc::Config blob so that its layout (and the migrations) stay unchanged.
+constexpr const char* kPinKey = "map_pin";
 
 class Lock {
 public:
@@ -43,10 +45,12 @@ void ConfigStore::init() {
 
     rc::Config stored;
     if (readBlob(stored)) {
+        const bool pinned = readPinned();
         Lock lock(mutex_);
         config_ = stored;
+        mapping_pinned_ = pinned;
         loaded_from_nvs_ = true;
-        ESP_LOGI(TAG, "configuration loaded from NVS");
+        ESP_LOGI(TAG, "configuration loaded from NVS%s", pinned ? " (channel mapping pinned)" : "");
     } else {
         ESP_LOGI(TAG, "using factory defaults (nothing valid stored)");
     }
@@ -137,13 +141,45 @@ void ConfigStore::set(const rc::Config& cfg) {
     config_.version = rc::kConfigVersion;
 }
 
-bool ConfigStore::replaceMapping(const rc::MappingConfig& expected, const rc::MappingConfig& replacement) {
-    Lock lock(mutex_);
-    if (!rc::sameMapping(config_.mapping, expected)) {
+bool ConfigStore::readPinned() {
+    nvs_handle_t handle;
+    if (nvs_open(kNamespace, NVS_READONLY, &handle) != ESP_OK) {
         return false;
     }
-    config_.mapping = replacement;
-    return true;
+    uint8_t value = 0;
+    const esp_err_t err = nvs_get_u8(handle, kPinKey, &value);
+    nvs_close(handle);
+    return err == ESP_OK && value != 0;
+}
+
+rc::kv::Result ConfigStore::setKey(const char* key, const char* value, char* err, std::size_t err_len) {
+    Lock lock(mutex_);
+    return rc::kv::set(config_, key, value, err, err_len);
+}
+
+void ConfigStore::setMapping(const rc::MappingConfig& mapping, bool pinned) {
+    Lock lock(mutex_);
+    config_.mapping = mapping;
+    mapping_pinned_ = pinned;
+}
+
+bool ConfigStore::mappingPinned() const {
+    Lock lock(mutex_);
+    return mapping_pinned_;
+}
+
+void ConfigStore::setMappingPinned(bool pinned) {
+    Lock lock(mutex_);
+    mapping_pinned_ = pinned;
+}
+
+rc::ProfileSelection ConfigStore::selectDeviceMapping(uint16_t vid, uint16_t pid) {
+    Lock lock(mutex_);
+    rc::ProfileSelection sel = rc::selectMapping(config_.mapping, vid, pid, mapping_pinned_);
+    if (sel.apply) {
+        config_.mapping = sel.mapping;
+    }
+    return sel;
 }
 
 void ConfigStore::copyMapping(rc::MappingConfig& mapping, bool& log_input) const {
@@ -170,7 +206,13 @@ void ConfigStore::copyCppm(rc::CppmConfig& cppm) const {
 }
 
 bool ConfigStore::save() {
-    const rc::Config snapshot = get();
+    rc::Config snapshot;
+    bool pinned = false;
+    {
+        Lock lock(mutex_);
+        snapshot = config_;
+        pinned = mapping_pinned_;
+    }
     nvs_handle_t handle;
     esp_err_t err = nvs_open(kNamespace, NVS_READWRITE, &handle);
     if (err != ESP_OK) {
@@ -178,6 +220,9 @@ bool ConfigStore::save() {
         return false;
     }
     err = nvs_set_blob(handle, kKey, &snapshot, sizeof(snapshot));
+    if (err == ESP_OK) {
+        err = nvs_set_u8(handle, kPinKey, pinned ? 1 : 0);
+    }
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }
@@ -195,15 +240,24 @@ bool ConfigStore::load() {
     if (!readBlob(stored)) {
         return false;
     }
-    set(stored);
+    const bool pinned = readPinned();
+    Lock lock(mutex_);
+    config_ = stored;
+    config_.version = rc::kConfigVersion;
+    mapping_pinned_ = pinned;
     return true;
 }
 
 void ConfigStore::resetToDefaults() {
-    set(rc::defaultConfig());
+    {
+        Lock lock(mutex_);
+        config_ = rc::defaultConfig();
+        mapping_pinned_ = false;
+    }
     nvs_handle_t handle;
     if (nvs_open(kNamespace, NVS_READWRITE, &handle) == ESP_OK) {
         nvs_erase_key(handle, kKey);
+        nvs_erase_key(handle, kPinKey);
         nvs_commit(handle);
         nvs_close(handle);
     }

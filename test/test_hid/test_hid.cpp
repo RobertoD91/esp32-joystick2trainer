@@ -4,6 +4,7 @@
 
 #include <cstring>
 
+#include "fixtures/saitek_x52_descriptor.hpp"
 #include "fixtures/sidewinder_ffb2_descriptor.hpp"
 #include "hid/joystick_decoder.hpp"
 #include "hid/report_descriptor.hpp"
@@ -331,6 +332,166 @@ static void test_field_extraction_sign_extension() {
     TEST_ASSERT_FALSE(ok);
 }
 
+// ---------------------------------------------------------------- Saitek X52 (06A3:075C)
+
+namespace {
+
+/// Raw values of one X52 input report (14 bytes, no report ID).
+struct X52Raw {
+    uint32_t x = 1024, y = 1024, rz = 512;  // 11, 11, 10 bit
+    uint32_t z = 128, rx = 128, ry = 128, slider = 128;
+    uint64_t buttons = 0;  // bit 0 = button 1, 34 buttons
+    uint32_t hat = 0;      // 0 = centred (null), 1 = N ... 8 = NW
+    uint32_t mouse_x = 8, mouse_y = 8;
+};
+
+void putBits(uint8_t* buf, uint32_t offset, uint32_t size, uint64_t value) {
+    for (uint32_t b = 0; b < size; ++b) {
+        if ((value >> b) & 1u) {
+            buf[(offset + b) >> 3] |= static_cast<uint8_t>(1u << ((offset + b) & 7));
+        }
+    }
+}
+
+void packX52(const X52Raw& r, uint8_t (&out)[14]) {
+    std::memset(out, 0, sizeof(out));
+    putBits(out, 0, 11, r.x);
+    putBits(out, 11, 11, r.y);
+    putBits(out, 22, 10, r.rz);
+    putBits(out, 32, 8, r.z);
+    putBits(out, 40, 8, r.rx);
+    putBits(out, 48, 8, r.ry);
+    putBits(out, 56, 8, r.slider);
+    putBits(out, 64, 34, r.buttons);
+    putBits(out, 100, 4, r.hat);
+    putBits(out, 104, 4, r.mouse_x);
+    putBits(out, 108, 4, r.mouse_y);
+}
+
+float axisOf(const rc::InputState& s, rc::Axis a) {
+    return s.axis[static_cast<std::size_t>(a)];
+}
+
+}  // namespace
+
+static void test_x52_descriptor_parses() {
+    ParsedDescriptor d;
+    TEST_ASSERT_EQUAL(ParseResult::Ok, parse(fixtures::kSaitekX52Descriptor, fixtures::kSaitekX52DescriptorLen, d));
+    TEST_ASSERT_EQUAL_UINT32(119, fixtures::kSaitekX52DescriptorLen);
+    TEST_ASSERT_FALSE(d.uses_report_ids);
+    TEST_ASSERT_EQUAL_UINT16(kPageGenericDesktop, d.application_usage_page);
+    TEST_ASSERT_EQUAL_UINT16(kUsageJoystick, d.application_usage);
+    TEST_ASSERT_EQUAL_UINT32(14, d.reportBytes(0));
+
+    struct Expected {
+        uint16_t usage;
+        uint16_t offset;
+        uint8_t size;
+        int32_t max;
+    };
+    // Descriptor order: X, Y, Rz, then Z, Rx, Ry, Slider.
+    const Expected axes[] = {{kUsageX, 0, 11, 2047},    {kUsageY, 11, 11, 2047}, {kUsageRz, 22, 10, 1023},
+                             {kUsageZ, 32, 8, 255},     {kUsageRx, 40, 8, 255},  {kUsageRy, 48, 8, 255},
+                             {kUsageSlider, 56, 8, 255}};
+    for (const Expected& e : axes) {
+        const InputField* f = findField(d, 0, kPageGenericDesktop, e.usage);
+        TEST_ASSERT_NOT_NULL(f);
+        TEST_ASSERT_EQUAL_UINT16(e.offset, f->bit_offset);
+        TEST_ASSERT_EQUAL_UINT8(e.size, f->bit_size);
+        TEST_ASSERT_EQUAL_INT32(0, f->logical_min);
+        TEST_ASSERT_EQUAL_INT32(e.max, f->logical_max);
+        TEST_ASSERT_FALSE(f->is_array);
+    }
+    for (uint16_t b = 1; b <= 34; ++b) {
+        const InputField* btn = findField(d, 0, kPageButton, b);
+        TEST_ASSERT_NOT_NULL(btn);
+        TEST_ASSERT_EQUAL_UINT16(64 + (b - 1), btn->bit_offset);
+    }
+    const InputField* hat = findField(d, 0, kPageGenericDesktop, kUsageHatSwitch);
+    TEST_ASSERT_NOT_NULL(hat);
+    TEST_ASSERT_EQUAL_UINT16(100, hat->bit_offset);
+    TEST_ASSERT_EQUAL_UINT8(4, hat->bit_size);
+    TEST_ASSERT_EQUAL_INT32(1, hat->logical_min);
+    TEST_ASSERT_EQUAL_INT32(8, hat->logical_max);
+    // The throttle's mouse mini-stick is on the Game Controls page (not bound by the decoder).
+    const InputField* mx = findField(d, 0, 0x05, 0x24);
+    TEST_ASSERT_NOT_NULL(mx);
+    TEST_ASSERT_EQUAL_UINT16(104, mx->bit_offset);
+}
+
+static void test_x52_decoder_bindings() {
+    ParsedDescriptor d;
+    parse(fixtures::kSaitekX52Descriptor, fixtures::kSaitekX52DescriptorLen, d);
+    JoystickDecoder dec;
+    TEST_ASSERT_TRUE(dec.configure(d));
+    TEST_ASSERT_FALSE(dec.usesReportIds());
+    const rc::Axis present[] = {rc::Axis::X,  rc::Axis::Y,  rc::Axis::Z,     rc::Axis::Rx,
+                                rc::Axis::Ry, rc::Axis::Rz, rc::Axis::Slider};
+    for (rc::Axis a : present) {
+        TEST_ASSERT_TRUE_MESSAGE(dec.axisBinding(a).present, rc::axisName(a));
+    }
+    // No duplicate usages: nothing is aliased, no Simulation page axes.
+    TEST_ASSERT_FALSE(dec.axisBinding(rc::Axis::Dial).present);
+    TEST_ASSERT_FALSE(dec.axisBinding(rc::Axis::Throttle).present);
+    TEST_ASSERT_FALSE(dec.axisBinding(rc::Axis::Rudder).present);
+    TEST_ASSERT_EQUAL_UINT16(32, dec.axisBinding(rc::Axis::Z).field.bit_offset);
+    TEST_ASSERT_EQUAL_UINT16(22, dec.axisBinding(rc::Axis::Rz).field.bit_offset);
+    TEST_ASSERT_TRUE(dec.hatBinding().present);
+    // 34 buttons in the descriptor, the decoder keeps the first 32 (33/34 are the mouse wheel).
+    TEST_ASSERT_EQUAL_UINT32(32, dec.buttonCount());
+}
+
+static void test_x52_decode_report() {
+    ParsedDescriptor d;
+    parse(fixtures::kSaitekX52Descriptor, fixtures::kSaitekX52DescriptorLen, d);
+    JoystickDecoder dec;
+    dec.configure(d);
+
+    X52Raw raw;
+    raw.x = 0;      // full left
+    raw.y = 2047;   // full back
+    raw.rz = 1023;  // twist fully one way
+    raw.z = 0;      // throttle at one end
+    raw.rx = 255;
+    raw.ry = 0;
+    raw.slider = 255;
+    raw.buttons = (1ull << 0) | (1ull << 14) | (1ull << 23) | (1ull << 33);  // 1, 15, 24, 34
+    raw.hat = 3;                                                             // E
+    uint8_t report[14];
+    packX52(raw, report);
+
+    rc::InputState s;
+    TEST_ASSERT_TRUE(dec.decode(report, sizeof(report), s));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -1.0f, axisOf(s, rc::Axis::X));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, axisOf(s, rc::Axis::Y));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, axisOf(s, rc::Axis::Rz));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -1.0f, axisOf(s, rc::Axis::Z));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, axisOf(s, rc::Axis::Rx));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -1.0f, axisOf(s, rc::Axis::Ry));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, axisOf(s, rc::Axis::Slider));
+    TEST_ASSERT_EQUAL_HEX32((1u << 0) | (1u << 14) | (1u << 23), s.buttons);  // button 34 dropped
+    TEST_ASSERT_EQUAL_UINT8(32, s.button_count);
+    TEST_ASSERT_EQUAL_INT8(2, s.hat);  // 1..8 -> 0..7, E = 2
+    TEST_ASSERT_EQUAL_INT8(1, s.hatX());
+    TEST_ASSERT_EQUAL_INT8(0, s.hatY());
+
+    // Centre and the hat's null state.
+    raw = X52Raw{};
+    raw.x = 1024;
+    raw.y = 1023;
+    raw.rz = 512;
+    raw.z = 255;
+    raw.hat = 0;
+    packX52(raw, report);
+    TEST_ASSERT_TRUE(dec.decode(report, sizeof(report), s));
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.0f, axisOf(s, rc::Axis::X));
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.0f, axisOf(s, rc::Axis::Y));
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, 0.0f, axisOf(s, rc::Axis::Rz));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, axisOf(s, rc::Axis::Z));
+    TEST_ASSERT_EQUAL_INT8(-1, s.hat);
+    TEST_ASSERT_EQUAL_HEX32(0, s.buttons);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_ffb2_descriptor_parses);
@@ -344,5 +505,8 @@ int main() {
     RUN_TEST(test_parser_error_paths);
     RUN_TEST(test_decoder_rejects_empty_input);
     RUN_TEST(test_field_extraction_sign_extension);
+    RUN_TEST(test_x52_descriptor_parses);
+    RUN_TEST(test_x52_decoder_bindings);
+    RUN_TEST(test_x52_decode_report);
     return UNITY_END();
 }

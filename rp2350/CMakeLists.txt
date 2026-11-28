@@ -26,10 +26,18 @@ endif()
 # machines. A copy of release 0.7.3 with one local safety fix is vendored in
 # third_party/Pico-PIO-USB (see its NOTICE.md). It must be known before pico_sdk_init(), which
 # adds the tinyusb_pico_pio_usb target. Another checkout can be used, but it must carry the fix.
-set(PICO_PIO_USB_PATH "${CMAKE_CURRENT_LIST_DIR}/third_party/Pico-PIO-USB" CACHE PATH
+set(J2T_VENDORED_PIO_USB "${CMAKE_CURRENT_LIST_DIR}/third_party/Pico-PIO-USB")
+set(PICO_PIO_USB_PATH "${J2T_VENDORED_PIO_USB}" CACHE PATH
     "Pico-PIO-USB checkout (must carry the J2T_RX_BOUND fix, see third_party/Pico-PIO-USB/NOTICE.md)")
+if (NOT PICO_PIO_USB_PATH)
+    # Empty meant "download it" in early versions of this file (and stays cached in their build
+    # directories): use the vendored copy instead.
+    set(PICO_PIO_USB_PATH "${J2T_VENDORED_PIO_USB}" CACHE PATH
+        "Pico-PIO-USB checkout (must carry the J2T_RX_BOUND fix, see third_party/Pico-PIO-USB/NOTICE.md)" FORCE)
+endif()
 if (NOT EXISTS ${PICO_PIO_USB_PATH}/src/pio_usb.c)
-    message(FATAL_ERROR "PICO_PIO_USB_PATH (${PICO_PIO_USB_PATH}) does not contain src/pio_usb.c")
+    message(FATAL_ERROR "PICO_PIO_USB_PATH (${PICO_PIO_USB_PATH}) does not contain src/pio_usb.c. Use the "
+        "vendored copy: configure with -UPICO_PIO_USB_PATH or in a fresh build directory.")
 endif()
 file(READ ${PICO_PIO_USB_PATH}/src/pio_usb.c J2T_PIO_USB_C)
 string(FIND "${J2T_PIO_USB_C}" "J2T_RX_BOUND" J2T_RX_BOUND_POS)
@@ -134,5 +142,12 @@ pico_enable_stdio_usb(j2t_rp2350 0)
 pico_set_program_name(j2t_rp2350 "joystick2trainer")
 pico_set_program_description(j2t_rp2350 "USB HID joystick to SBUS/CPPM trainer bridge")
 pico_set_program_version(j2t_rp2350 "${J2T_VERSION}")
+
+# TinyUSB 0.18's HID host drops the result of interrupt IN transfers, so a failed transfer and
+# a zero-length packet both arrive as an empty report. The wrapper in src/usb_port.c records
+# the result first. hidh_xfer_cb is an internal TinyUSB symbol: if it is renamed, the link
+# fails (undefined __real_hidh_xfer_cb) instead of the wrapper being silently skipped. Needs a
+# build without LTO (the SDK default), where the call from usbh.c goes through the linker.
+target_link_options(j2t_rp2350 PRIVATE "-Wl,--wrap=hidh_xfer_cb")
 
 pico_add_extra_outputs(j2t_rp2350)

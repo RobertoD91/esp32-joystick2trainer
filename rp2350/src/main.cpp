@@ -56,6 +56,7 @@ void core1Main() {
 }
 
 void serviceCore0() {
+    platform::core0Heartbeat();
     tud_task();
     platform::flushConsoleOutput();
     if (g_led != nullptr) {

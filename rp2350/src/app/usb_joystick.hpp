@@ -67,6 +67,8 @@ private:
     /// Recovery when the port cannot see plugs and unplugs (R13, see usb_joystick.cpp).
     void watchPort();
     void resetPort(const char* why);
+    /// Forget the timers and the once-only limits of the hub and enumeration checks.
+    void clearRecoveryState();
 
     InputHub& hub_;
     ConfigStore& config_;
@@ -91,6 +93,12 @@ private:
     int64_t dropped_at_us_ = 0;
     int64_t next_probe_us_ = 0;
     uint32_t probe_failures_ = 0;
+    uint32_t mount_seen_ = 0;         ///< addresses whose tuh_mount_cb came (bit = address)
+    int64_t stalled_since_us_ = -1;   ///< a configured device has not completed enumerating since
+    bool stall_reset_spent_ = false;  ///< ...and the port was reset for it once already
+    int64_t hub_idle_since_us_ = -1;  ///< the hub on the port has not been polled since
+    int64_t hub_busy_since_us_ = -1;  ///< the hub on the port has been polled since
+    bool hub_reset_spent_ = false;    ///< the port was reset once for a hub not polled
     rc::InputState state_{};
 
     // Descriptor and decoder, double buffered: core 1 parses a new device into the slot the

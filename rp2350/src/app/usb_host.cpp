@@ -134,10 +134,22 @@ bool controlTransfer(uint8_t daddr, uint8_t bm_request_type, uint8_t request, ui
     }
     while (!g_ctrl.done) {
         if (time_reached(deadline)) {
+            // The last stage may have completed in the SOF interrupt after the last tuh_task():
+            // its event is queued, so look once more.
+            tuh_task();
+            if (g_ctrl.done) {
+                break;
+            }
             // TinyUSB has no control transfer timeout of its own: without the abort, a device
             // that NAKs forever would keep the (single, shared) control pipe busy.
             g_ctrl.tag = 0;
             tuh_edpt_abort_xfer(daddr, 0);
+            // A completion queued between that tuh_task() and the abort would otherwise be taken
+            // by the next control transfer as its own stage. After the abort endpoint 0 has no
+            // transfer left in Pico-PIO-USB, so nothing new can be queued: drain it now, while
+            // the control pipe is idle (TinyUSB ignores a success there; a failure reaches
+            // controlComplete() with a tag that is no longer ours).
+            tuh_task();
             return false;
         }
         tuh_task();
@@ -215,3 +227,19 @@ void onHidReportSent(uint8_t daddr, uint8_t idx, uint16_t len) {
 }
 
 }  // namespace usbhost
+
+// TinyUSB's own waits (port reset 50 ms, attach debounce 450 ms, enumeration retries 100 ms)
+// run inside tuh_task() on core 1. Replaces TinyUSB's weak default (a plain sleep) so that they
+// count as progress for the supervisor: a device that keeps dropping off and reconnecting can
+// hold core 1 in one tuh_task() call for as long as it does that, with no joystick active, and
+// TinyUSB recovers by itself once it stops. Livelocks without delays still trip the supervisor.
+extern "C" void tusb_time_delay_ms_api(uint32_t ms) {
+    while (ms > 0) {
+        const uint32_t slice = ms < 100 ? ms : 100;
+        sleep_ms(slice);
+        ms -= slice;
+        if (get_core_num() == 1) {
+            platform::core1Heartbeat();
+        }
+    }
+}

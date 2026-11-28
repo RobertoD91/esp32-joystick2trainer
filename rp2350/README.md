@@ -58,7 +58,7 @@ With R13 still fitted the firmware works around it, with limits:
 | Low-speed device (many cheap gamepads) | works | **does not work** (the pull-up hides the device's speed) |
 | A device that is not a joystick unplugged | detected at once | detected within about 4 s (the firmware checks it with GET_STATUS every 2 s) |
 | Joystick behind a hub, hub unplugged | detected at once | joystick: outputs to failsafe at once; port reset after 3 s |
-| Hub unplugged while no joystick was in use | detected at once | **not detected**: reboot before plugging a joystick in directly |
+| Hub unplugged while no joystick was in use | detected at once | detected after about 3 s (TinyUSB stops polling the hub; the firmware then resets the port), a joystick plugged in afterwards is found at the next retry |
 
 Most flight sticks are full-speed devices (the SideWinder Force Feedback 2 and the Saitek X52
 should be; `lsusb -t` on Linux or USB Device Tree Viewer on Windows shows 12M / "Full speed"),
@@ -203,10 +203,17 @@ repository root.
   fitted), not by a data timeout, as on the ESP32-S3; `input.timeout` is available for devices
   that stream continuously.
 - A **supervisor** on core 0 reboots the board if core 1 stops: its 1 ms USB frames stalled for
-  10 ms, or its main loop stuck for 3 s. Otherwise a stuck USB host would leave the outputs
-  repeating the last joystick values; after the reboot they start in failsafe. The same 5 ms
-  check feeds the hardware watchdog (100 ms), which covers core 0. The next boot logs which
-  of the two ended the previous run.
+  10 ms, or no progress for 3 s (its main loop, its blocking waits and TinyUSB's own delays all
+  count). Otherwise a stuck USB host would leave the outputs repeating the last joystick
+  values; after the reboot they start in failsafe. It also reboots when core 0's own main loop
+  (console, status LED) has not run for 2 s. The same 5 ms check feeds the hardware watchdog
+  (100 ms), which covers core 0 with interrupts off, a stuck interrupt handler or a crash. The
+  next boot logs which of these ended the previous run.
+- **Stuck enumerations** are cleared by the firmware, R13 or not: with no joystick in use, a
+  hub that TinyUSB no longer polls, or a device that was configured but never finished
+  enumerating, gets the port reset (once, until things look healthy again, so a device that
+  always fails the same way is not reset in a loop), and every port reset also ends an
+  enumeration left pending behind a hub, which TinyUSB 0.18 would otherwise keep for ever.
 
 ## Known limitations
 
@@ -215,7 +222,12 @@ repository root.
   the USB host is busy for about half a second and the joystick's input is held (outputs keep
   the last values); and TinyUSB has a single control pipe, so plugging a device into the hub
   at the very moment force feedback is being set up can make the hub stop reporting new
-  devices until a replug. Plug the joystick straight into the board when you can.
+  devices. The joystick keeps working; once it is unplugged (or the hub is replugged) the
+  firmware resets the port within a few seconds and everything is enumerated again. Plug the
+  joystick straight into the board when you can.
+- Two hubs in a row, or more than 4 devices behind the hub, are not supported (TinyUSB is
+  built for one hub and 4 devices): the extra device cannot be enumerated, and TinyUSB then
+  stops looking at the hub, which can keep the joystick from being found.
 - With R13 fitted: no low-speed devices, slower plug detection, and the hub case in the table
   above. Removing R13 avoids all of it.
 - A joystick whose own firmware freezes while its USB interface keeps answering "nothing new"

@@ -20,10 +20,11 @@ namespace {
 const char* TAG = "usb";
 UsbJoystick* g_usb = nullptr;
 
-// A joystick that fails this many interrupt IN transfers in a row (no answer at all, not the
-// NAK of "nothing new") is treated as unplugged. Pico-PIO-USB 0.7.3 reports a failed transfer
-// after 3 failed polls, so this is about 12 polling intervals: 12-120 ms for joysticks polled
-// every 1-10 ms. NAKs are not failures, so a stick idle for hours never trips it.
+// A joystick that fails this many interrupt IN transfers in a row (no answer at all or a STALL,
+// not the NAK of "nothing new" nor a zero-length packet) is treated as unplugged. Pico-PIO-USB
+// 0.7.3 reports a failed transfer after 3 failed polls, so this is about 12 polling intervals:
+// 12-120 ms for joysticks polled every 1-10 ms. NAKs are not failures, so a stick idle for
+// hours never trips it.
 constexpr uint32_t kLostAfterFailedTransfers = 4;
 // Failures further apart than this do not add up (isolated glitches over a long idle period).
 // An unplugged device fails every 3 polls, at most 3 x 256 ms apart, so the streak is kept.
@@ -36,6 +37,9 @@ constexpr int64_t kPortRetryUs = 3000000;
 // dropped after this many unanswered checks in a row.
 constexpr int64_t kProbePeriodUs = 2000000;
 constexpr uint32_t kProbeFailures = 2;
+// How long a hub must be seen polled again before another "hub no longer polled" reset is
+// allowed (see watchPort()).
+constexpr int64_t kHubHealthyUs = 3000000;
 }  // namespace
 
 UsbJoystick::UsbJoystick(InputHub& hub, ConfigStore& config) : hub_(hub), config_(config) {
@@ -97,15 +101,32 @@ void UsbJoystick::poll() {
 //  - while the port looks occupied but no device is configured, the enumeration is retried
 //    every few seconds, so a joystick plugged in later is still found (full-speed devices
 //    only: a low-speed device cannot signal its speed against that pull-up).
-// Not covered with R13 fitted: a hub unplugged while no joystick was in use stays "mounted"
-// (probing a hub could collide with its own control requests in TinyUSB 0.18), so a joystick
-// plugged in directly afterwards needs a reboot. With R13 removed none of this is needed.
+//  - with no joystick active, a hub on the port that TinyUSB no longer polls (it stops after
+//    one failed status transfer, which is also what an unplugged hub looks like with R13) is
+//    reset, without sending it any request (that could collide with the hub driver's own);
+//  - with no joystick active, a device that was configured but never finished enumerating (a
+//    class driver step failed, e.g. reading its report descriptor) is reset.
+// The last two are done once, and again only after things looked healthy (a hub polled for a
+// while, a joystick in use, the port seen empty), so a device that fails the same way every
+// time is not reset in a loop. Some of the stuck states are also reached with R13
+// removed (a hub's status poll failing once, an enumeration behind a hub that was pulled out).
 void UsbJoystick::resetPort(const char* why) {
     J2T_LOGW(TAG, "resetting the USB-A port (%s)", why);
     j2t_usb_port_remove();
     port_idle_since_us_ = platform::nowUs();
     probe_failures_ = 0;
     dropped_daddr_ = 0;
+    hub_idle_since_us_ = -1;
+    hub_busy_since_us_ = -1;
+    stalled_since_us_ = -1;
+}
+
+void UsbJoystick::clearRecoveryState() {
+    hub_idle_since_us_ = -1;
+    hub_busy_since_us_ = -1;
+    stalled_since_us_ = -1;
+    hub_reset_spent_ = false;
+    stall_reset_spent_ = false;
 }
 
 void UsbJoystick::watchPort() {
@@ -118,15 +139,22 @@ void UsbJoystick::watchPort() {
         port_idle_since_us_ = -1;
         probe_failures_ = 0;
         dropped_daddr_ = 0;
+        clearRecoveryState();
         return;
     }
     bool configured = false;
+    bool stalled = false;     // a device configured whose enumeration never completed
     uint8_t root_device = 0;  // the device directly on the port, if it is configured
     for (uint8_t daddr = 1; daddr <= CFG_TUH_DEVICE_MAX + CFG_TUH_HUB; ++daddr) {
         if (tuh_mounted(daddr)) {
             configured = true;
             if (j2t_usb_hub_addr(daddr) == 0) {
                 root_device = daddr;
+            }
+            // tuh_mount_cb comes for every device once all its interfaces are set up, also
+            // for those no driver takes; hubs get none.
+            if (daddr <= j2t_usb_max_device_addr() && (mount_seen_ & (1u << daddr)) == 0) {
+                stalled = true;
             }
         }
     }
@@ -137,6 +165,9 @@ void UsbJoystick::watchPort() {
             // The active joystick's own transfers tell when it goes away.
             probe_failures_ = 0;
             dropped_daddr_ = 0;
+            hub_idle_since_us_ = -1;
+            hub_busy_since_us_ = -1;
+            stalled_since_us_ = -1;
             return;
         }
         if (dropped_daddr_ != 0) {
@@ -146,6 +177,40 @@ void UsbJoystick::watchPort() {
                 resetPort("hub gone");
                 return;
             }
+        }
+        if (!stalled) {
+            stalled_since_us_ = -1;
+        } else if (stalled_since_us_ < 0) {
+            stalled_since_us_ = now;
+        } else if (now - stalled_since_us_ >= kPortRetryUs && !stall_reset_spent_) {
+            stall_reset_spent_ = true;
+            resetPort("a device never finished enumerating");
+            return;
+        }
+        if (root_device > j2t_usb_max_device_addr()) {
+            // A hub. TinyUSB keeps a transfer pending on its status endpoint while it polls it;
+            // it does not while it enumerates a device behind it (a USB event in the last few
+            // seconds restarts the wait) and never again after one failed status transfer.
+            if (j2t_usb_in_endpoint_busy(root_device)) {
+                hub_idle_since_us_ = -1;
+                if (hub_busy_since_us_ < 0) {
+                    hub_busy_since_us_ = now;
+                } else if (now - hub_busy_since_us_ >= kHubHealthyUs) {
+                    hub_reset_spent_ = false;
+                }
+            } else {
+                hub_busy_since_us_ = -1;
+                if (hub_idle_since_us_ < 0) {
+                    hub_idle_since_us_ = now;
+                } else if (now - hub_idle_since_us_ >= kPortRetryUs && !hub_reset_spent_) {
+                    hub_reset_spent_ = true;
+                    resetPort("hub no longer polled");
+                    return;
+                }
+            }
+        } else {
+            hub_idle_since_us_ = -1;
+            hub_busy_since_us_ = -1;
         }
         if (root_device != 0 && root_device <= j2t_usb_max_device_addr() && now >= next_probe_us_) {
             next_probe_us_ = now + kProbePeriodUs;
@@ -274,6 +339,7 @@ void UsbJoystick::onHidMount(uint8_t daddr, uint8_t idx, const uint8_t* desc, ui
     ffb_pending_ = true;
     failed_transfers_ = 0;
     ++generation_;
+    clearRecoveryState();
     state_ = rc::InputState{};
     info.valid = true;
     applyProfile(info);
@@ -308,12 +374,21 @@ void UsbJoystick::applyProfile(DeviceInfo& info) {
 
 void UsbJoystick::onDeviceMounted(uint8_t daddr) {
     port_retry_logged_ = false;
+    if (daddr < 32) {
+        mount_seen_ |= 1u << daddr;
+    }
+    // An enumeration completed: a hub that was not polled meanwhile was busy with it.
+    hub_idle_since_us_ = -1;
     if (daddr == daddr_) {
         enumerated_ = true;  // poll() may now use the control pipe
     }
 }
 
 void UsbJoystick::onDeviceUnmounted(uint8_t daddr) {
+    if (daddr < 32) {
+        mount_seen_ &= ~(1u << daddr);
+    }
+    hub_idle_since_us_ = -1;
     J2T_LOGI(TAG, "USB device %u removed", daddr);
 }
 
@@ -321,15 +396,18 @@ void UsbJoystick::onReport(uint8_t daddr, uint8_t idx, const uint8_t* report, ui
     if (daddr != daddr_ || idx != idx_) {
         return;  // not the joystick (never armed, but be safe)
     }
-    if (len == 0) {
+    // TinyUSB's HID driver reports failed transfers here too, with no data and without the
+    // result code; the wrapper in usb_port.c keeps it. A zero-length packet is a success: some
+    // devices send one instead of a NAK when they have nothing new.
+    const bool failed = j2t_usb_hid_xfer_failed();
+    if (failed) {
         const int64_t now = platform::nowUs();
         if (now - last_failure_us_ > kFailureStreakGapUs) {
             failed_transfers_ = 0;
         }
         last_failure_us_ = now;
-        // A failed transfer: TinyUSB's HID driver reports those here too, with no data, and
-        // drops the result code. (A device sending zero-length reports on purpose would be
-        // counted too; HID joysticks NAK instead when they have nothing new.)
+        // No answer, or a STALL: TinyUSB never clears a halted endpoint, so a STALLed joystick
+        // would deliver nothing until it is enumerated again either.
         if (++failed_transfers_ >= kLostAfterFailedTransfers) {
             J2T_LOGW(TAG, "joystick stopped answering: treated as unplugged");
             const bool on_root_port = j2t_usb_hub_addr(daddr) == 0;
@@ -347,9 +425,9 @@ void UsbJoystick::onReport(uint8_t daddr, uint8_t idx, const uint8_t* report, ui
     } else {
         failed_transfers_ = 0;
     }
-    if (len > 0 && decoders_[active_slot_].decode(report, len, state_)) {
+    if (!failed && len > 0 && decoders_[active_slot_].decode(report, len, state_)) {
         hub_.onInput(state_);
-    } else if (len > 0) {
+    } else if (!failed && len > 0) {
         ++rejected_reports_;
         if (ffb_ != nullptr) {
             ffb_->onInputReport(report, len);  // e.g. the PID state report
@@ -410,7 +488,7 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t idx, const uint8_t* re
 
 void tuh_hid_report_sent_cb(uint8_t dev_addr, uint8_t idx, const uint8_t* report, uint16_t len) {
     (void)report;
-    usbhost::onHidReportSent(dev_addr, idx, len);
+    usbhost::onHidReportSent(dev_addr, idx, j2t_usb_hid_xfer_failed() ? 0 : len);
 }
 
 void tuh_mount_cb(uint8_t dev_addr) {

@@ -11,6 +11,7 @@
 namespace platform {
 
 std::atomic<uint32_t> g_core1_heartbeat{0};
+std::atomic<uint32_t> g_core0_heartbeat{0};
 
 namespace {
 

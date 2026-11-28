@@ -24,6 +24,13 @@ uint32_t j2t_usb_frame_number(void);
 uint8_t j2t_usb_max_device_addr(void);
 /// Address of the hub a device is attached to, 0 when it is directly on the port.
 uint8_t j2t_usb_hub_addr(uint8_t daddr);
+/// A transfer is pending on one of the device's interrupt/bulk IN endpoints (for a hub: TinyUSB
+/// is polling its status change endpoint).
+bool j2t_usb_in_endpoint_busy(uint8_t daddr);
+/// Inside tuh_hid_report_received_cb / tuh_hid_report_sent_cb: the transfer being reported did
+/// not succeed (failed, stalled...). TinyUSB's HID host passes only the length, which is 0 both
+/// for a failed transfer and for a zero-length packet.
+bool j2t_usb_hid_xfer_failed(void);
 
 #ifdef __cplusplus
 }

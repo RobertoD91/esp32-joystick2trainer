@@ -54,6 +54,16 @@ inline uint32_t core1HeartbeatValue() {
     return g_core1_heartbeat.load(std::memory_order_relaxed);
 }
 
+/// Core 0 main loop liveness counter, bumped by its background service (main.cpp), which also
+/// runs inside every console wait (idleMs()); only core 0's task context writes it.
+extern std::atomic<uint32_t> g_core0_heartbeat;
+inline void core0Heartbeat() {
+    g_core0_heartbeat.store(g_core0_heartbeat.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
+inline uint32_t core0HeartbeatValue() {
+    return g_core0_heartbeat.load(std::memory_order_relaxed);
+}
+
 /// Install the stdio driver that feeds the console ring. Call once, first thing in main().
 void initStdio();
 

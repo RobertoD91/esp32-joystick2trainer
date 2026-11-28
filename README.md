@@ -355,7 +355,7 @@ the 8 MB flash but needs the GUID matching logic, uses per-operating-system axis
 than HID usages, and brings nothing for joysticks like the SideWinder, the Extreme 3D Pro or any
 HOTAS, which it does not cover. The lighter alternative chosen here is a small built-in **profile
 table keyed on VID:PID** that preselects a sensible channel mapping and inversions per device
-(SideWinder FFB2 and Saitek X52 so far, see [Built-in mappings](docs/configuration.md#built-in-mappings-device-profiles)),
+(SideWinder FFB2 045E:001B and Saitek X52 06A3:075C so far, see [Built-in mappings](docs/configuration.md#built-in-mappings-device-profiles)),
 with the generic parser and the generic mapping as the fallback for everything else. The full assessment, with a compatibility table built from the
 Linux driver sources and a roadmap, is in [docs/device-support.md](docs/device-support.md).
 

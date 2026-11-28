@@ -135,12 +135,6 @@ rc::Config ConfigStore::get() const {
     return config_;
 }
 
-void ConfigStore::set(const rc::Config& cfg) {
-    Lock lock(mutex_);
-    config_ = cfg;
-    config_.version = rc::kConfigVersion;
-}
-
 bool ConfigStore::readPinned() {
     nvs_handle_t handle;
     if (nvs_open(kNamespace, NVS_READONLY, &handle) != ESP_OK) {
@@ -149,6 +143,9 @@ bool ConfigStore::readPinned() {
     uint8_t value = 0;
     const esp_err_t err = nvs_get_u8(handle, kPinKey, &value);
     nvs_close(handle);
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGW(TAG, "reading the mapping pin failed (%s): automatic selection on", esp_err_to_name(err));
+    }
     return err == ESP_OK && value != 0;
 }
 
@@ -219,6 +216,8 @@ bool ConfigStore::save() {
         ESP_LOGE(TAG, "nvs_open failed: %s", esp_err_to_name(err));
         return false;
     }
+    // Two keys, written one after the other: NVS has no multi-key transaction, so a failure
+    // between them (reported as "save failed") can leave the new blob with the old pin.
     err = nvs_set_blob(handle, kKey, &snapshot, sizeof(snapshot));
     if (err == ESP_OK) {
         err = nvs_set_u8(handle, kPinKey, pinned ? 1 : 0);

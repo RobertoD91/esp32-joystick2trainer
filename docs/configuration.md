@@ -1,7 +1,10 @@
 # Configuration reference
 
 All settings live in one structure (`rc::Config`, `lib/rc_core/include/rc/config.hpp`) that is
-persisted as a blob in NVS (namespace `j2t`, key `cfg`). The serial console exposes it as
+persisted as a blob in NVS (namespace `j2t`, key `cfg`), plus one flag stored next to it in its
+own key `map_pin` (u8): whether the channel mapping was chosen explicitly with
+`profile apply <name>` (see [Built-in mappings](#built-in-mappings-device-profiles)). `save`
+writes both, `defaults` erases both. The serial console exposes the configuration as
 key/value pairs. Compile-time defaults for the GPIOs and timings are `-D` flags in
 `platformio.ini` (`[j2t] build_flags`).
 

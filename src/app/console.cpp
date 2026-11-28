@@ -295,8 +295,10 @@ int cmdProfile(int argc, char** argv) {
         return 1;
     }
 
+    // A custom mapping is never replaced automatically, pinned or not: the pin hint only
+    // applies to built-in mappings.
     std::printf("live mapping: %s%s\n", live != nullptr ? live : "custom (changed with 'set chN.*')",
-                pinned ? ", pinned ('profile auto' to select by device)" : "");
+                pinned && live != nullptr ? ", pinned ('profile auto' to select by device)" : "");
     if (!info.valid) {
         std::printf("joystick    : none\n");
         return 0;

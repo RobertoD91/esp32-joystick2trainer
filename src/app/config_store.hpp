@@ -22,9 +22,6 @@ public:
 
     /// Copy of the whole live configuration.
     rc::Config get() const;
-    /// Replace the live configuration (not persisted until save()).
-    void set(const rc::Config& cfg);
-
     /// Change one key (rc::kv) on the live configuration, under the lock, so that concurrent
     /// writers (console, device profile selection) never undo each other. Not persisted.
     rc::kv::Result setKey(const char* key, const char* value, char* err, std::size_t err_len);

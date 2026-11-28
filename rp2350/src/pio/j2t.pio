@@ -1,0 +1,88 @@
+; SPDX-License-Identifier: MIT
+; PIO programs of the RP2350 port. They run on PIO2: Pico-PIO-USB uses PIO0 (and DMA channel 0)
+; for the USB host on the USB-A port.
+
+; ---------------------------------------------------------------------------------- SBUS TX
+; Serial transmitter for pre-framed characters. Each FIFO word holds one character as 12 line
+; bits, LSB first: start (0), 8 data bits, even parity, two stop bits (1) - the SBUS 8E2 frame.
+; The software builds the bits, the state machine only shifts them out at 8 cycles per bit
+; (clock = 8 x 100 kbaud). With the FIFO empty it stalls on the last stop bit: the line idles
+; at mark. The standard (inverted) SBUS polarity is applied with the GPIO output override.
+.program sbus_tx
+.wrap_target
+    out pins, 1 [7]
+.wrap
+
+% c-sdk {
+static inline void sbus_tx_program_init(PIO pio, uint sm, uint offset, uint pin, float clk_div) {
+    pio_sm_config c = sbus_tx_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, pin, 1);
+    sm_config_set_out_shift(&c, true, true, 12);  // shift right (LSB first), autopull 12 bits
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, clk_div);
+    pio_sm_set_pins_with_mask(pio, sm, 1u << pin, 1u << pin);  // idle at mark
+    pio_sm_set_pindirs_with_mask(pio, sm, 1u << pin, 1u << pin);
+    pio_gpio_init(pio, pin);
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}
+
+; --------------------------------------------------------------------------------- CPPM
+; Plays a waveform of constant-level segments. Each FIFO word is one segment: bit 0 = line
+; level, bits 1..31 = duration in state machine cycles minus 3 (the two OUTs and the final JMP).
+; With the FIFO empty it stalls holding the last level, which is always the idle level that ends
+; a frame (the synchronisation gap), so the line simply idles until the next frame is queued.
+.program cppm
+.wrap_target
+    out pins, 1
+    out x, 31
+delay:
+    jmp x-- delay
+.wrap
+
+% c-sdk {
+static inline void cppm_program_init(PIO pio, uint sm, uint offset, uint pin, float clk_div, bool idle_level) {
+    pio_sm_config c = cppm_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, pin, 1);
+    sm_config_set_out_shift(&c, true, true, 32);  // bit 0 first, autopull whole words
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, clk_div);
+    pio_sm_set_pins_with_mask(pio, sm, idle_level ? (1u << pin) : 0u, 1u << pin);
+    pio_sm_set_pindirs_with_mask(pio, sm, 1u << pin, 1u << pin);
+    pio_gpio_init(pio, pin);
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}
+
+; ------------------------------------------------------------------------------- WS2812
+; One WS2812 (the on-board RGB LED). 10 cycles per bit at 8 MHz (800 kbit/s): a 1 is 750 ns
+; high and 500 ns low, a 0 is 375 ns high and 875 ns low. Words are 24-bit GRB values in the
+; top bits, MSB first.
+.program ws2812
+.side_set 1
+.wrap_target
+bitloop:
+    out x, 1        side 0 [3]
+    jmp !x do_zero  side 1 [2]
+do_one:
+    jmp bitloop     side 1 [2]
+do_zero:
+    nop             side 0 [2]
+.wrap
+
+% c-sdk {
+static inline void ws2812_program_init(PIO pio, uint sm, uint offset, uint pin, float clk_div) {
+    pio_sm_config c = ws2812_program_get_default_config(offset);
+    sm_config_set_sideset_pins(&c, pin);
+    sm_config_set_out_shift(&c, false, true, 24);  // MSB first, autopull 24 bits
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, clk_div);
+    pio_sm_set_pins_with_mask(pio, sm, 0u, 1u << pin);
+    pio_sm_set_pindirs_with_mask(pio, sm, 1u << pin, 1u << pin);
+    pio_gpio_init(pio, pin);
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}

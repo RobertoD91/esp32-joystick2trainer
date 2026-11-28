@@ -1,0 +1,134 @@
+# joystick2trainer for the Waveshare RP2350-USB-A (RP2350A, native USB-C + PIO USB-A host).
+#
+# Build (see rp2350/README.md):
+#   cmake -S rp2350 -B rp2350/build -DPICO_SDK_PATH=/path/to/pico-sdk   (Pico SDK 2.2.0)
+#   cmake --build rp2350/build
+# The firmware is rp2350/build/j2t_rp2350.uf2.
+#
+# The hardware independent libraries in ../lib (HID parser, PID force feedback, SBUS/CPPM
+# encoders, mapping, configuration) are shared with the ESP32-S3 firmware unchanged; only the
+# platform layer in rp2350/src is specific to this board.
+cmake_minimum_required(VERSION 3.13...3.28)
+
+set(PICO_BOARD waveshare_rp2350_usb_a CACHE STRING "Board type")
+
+include(pico_sdk_import.cmake)
+
+project(j2t_rp2350 C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+
+if (PICO_SDK_VERSION_STRING VERSION_LESS "2.1.0")
+    message(FATAL_ERROR "Pico SDK 2.1.0 or later is required (2.2.0 is the tested version)")
+endif()
+
+# Pico-PIO-USB: the USB host on the USB-A port (GPIO12/13) is bit-banged by two PIO state
+# machines. Pinned to the revision TinyUSB 0.18 (bundled with Pico SDK 2.2.0) is tested with.
+# It must be known before pico_sdk_init(), which adds the tinyusb_pico_pio_usb target.
+set(PICO_PIO_USB_PATH "" CACHE PATH "Path to a Pico-PIO-USB checkout (downloaded when empty)")
+if (NOT PICO_PIO_USB_PATH)
+    include(FetchContent)
+    FetchContent_Declare(pico_pio_usb
+        GIT_REPOSITORY https://github.com/sekigon-gonnoc/Pico-PIO-USB.git
+        GIT_TAG fe9133fc513b82cc3dc62c67cb51f2339cf29ef7  # 0.6.1
+        # Sources only: the library is built by TinyUSB's CMake support, not by its own.
+        SOURCE_SUBDIR not-a-cmake-project
+    )
+    FetchContent_MakeAvailable(pico_pio_usb)
+    set(PICO_PIO_USB_PATH ${pico_pio_usb_SOURCE_DIR} CACHE PATH "Path to a Pico-PIO-USB checkout" FORCE)
+endif()
+if (NOT EXISTS ${PICO_PIO_USB_PATH}/src/pio_usb.c)
+    message(FATAL_ERROR "PICO_PIO_USB_PATH (${PICO_PIO_USB_PATH}) does not contain src/pio_usb.c")
+endif()
+
+pico_sdk_init()
+
+if (NOT TARGET tinyusb_pico_pio_usb)
+    message(FATAL_ERROR "TinyUSB PIO USB support not available (check PICO_SDK_PATH and PICO_PIO_USB_PATH)")
+endif()
+
+set(J2T_ROOT ${CMAKE_CURRENT_LIST_DIR}/..)
+
+# Firmware version: `git describe` of the repository, like the ESP32 build.
+find_package(Git QUIET)
+set(J2T_VERSION "unknown")
+if (GIT_FOUND)
+    execute_process(COMMAND ${GIT_EXECUTABLE} describe --tags --always --dirty
+        WORKING_DIRECTORY ${J2T_ROOT} OUTPUT_VARIABLE J2T_GIT_DESCRIBE
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE J2T_GIT_RESULT)
+    if (J2T_GIT_RESULT EQUAL 0 AND J2T_GIT_DESCRIBE)
+        set(J2T_VERSION ${J2T_GIT_DESCRIBE})
+    endif()
+endif()
+
+file(GLOB J2T_LIB_SOURCES CONFIGURE_DEPENDS
+    ${J2T_ROOT}/lib/hid_core/src/*.cpp
+    ${J2T_ROOT}/lib/rc_core/src/*.cpp)
+
+set(J2T_APP_SOURCES
+    src/main.cpp
+    src/platform.cpp
+    src/app/config_store.cpp
+    src/app/console.cpp
+    src/app/cppm_output.cpp
+    src/app/ffb.cpp
+    src/app/input_hub.cpp
+    src/app/sbus_output.cpp
+    src/app/status_led.cpp
+    src/app/usb_host.cpp
+    src/app/usb_joystick.cpp
+    src/usb_descriptors.c
+    src/usb_port.c)
+
+add_executable(j2t_rp2350 ${J2T_APP_SOURCES} ${J2T_LIB_SOURCES})
+
+# Warnings for this project's code only (TinyUSB and Pico-PIO-USB are compiled into the
+# same target through INTERFACE libraries and keep their own settings).
+set_source_files_properties(${J2T_APP_SOURCES} ${J2T_LIB_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+
+target_include_directories(j2t_rp2350 PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/src
+    ${J2T_ROOT}/lib/hid_core/include
+    ${J2T_ROOT}/lib/rc_core/include)
+
+# Compile-time defaults (everything except the USB pins can be changed from the console).
+#   SBUS on GPIO28 and CPPM on GPIO29: header pins 14 and 15, next to 3V3 and GND.
+#   Status LED: the on-board WS2812 on GPIO16.
+target_compile_definitions(j2t_rp2350 PRIVATE
+    J2T_SBUS_GPIO=28
+    J2T_CPPM_GPIO=29
+    J2T_LED_GPIO=16
+    J2T_SBUS_PERIOD_US=14000
+    J2T_CPPM_CHANNELS=8
+    J2T_CPPM_FRAME_US=22500
+    J2T_VERSION="${J2T_VERSION}"
+    # The console prints from both cores; never let a stuck terminal block the USB host.
+    PICO_STDIO_DEADLOCK_TIMEOUT_MS=100)
+
+pico_generate_pio_header(j2t_rp2350 ${CMAKE_CURRENT_LIST_DIR}/src/pio/j2t.pio)
+
+target_link_libraries(j2t_rp2350 PRIVATE
+    pico_stdlib
+    pico_multicore
+    pico_unique_id
+    hardware_dma
+    hardware_flash
+    hardware_pio
+    hardware_watchdog
+    tinyusb_device
+    tinyusb_host
+    tinyusb_pico_pio_usb)
+
+# Run entirely from RAM: the PIO USB host has tight timing (no XIP cache misses), and flash
+# writes ('save') need no pause of the other core because nothing executes from flash.
+pico_set_binary_type(j2t_rp2350 copy_to_ram)
+
+# stdio goes to the USB-C CDC console through our own driver (src/platform.cpp).
+pico_enable_stdio_uart(j2t_rp2350 0)
+pico_enable_stdio_usb(j2t_rp2350 0)
+
+pico_set_program_name(j2t_rp2350 "joystick2trainer")
+pico_set_program_description(j2t_rp2350 "USB HID joystick to SBUS/CPPM trainer bridge")
+pico_set_program_version(j2t_rp2350 "${J2T_VERSION}")
+
+pico_add_extra_outputs(j2t_rp2350)

@@ -56,7 +56,17 @@ advantages are the board price and availability, and the PIO, which generates SB
 with any polarity and no jitter. There is no functional gain: nothing the S3 does not do
 already, a less proven USB host stack for this use, and on the RP2040 no FPU and less RAM. If
 the goal is a smaller or cheaper board, an ESP32-S3 mini board or an ESP32-S2 gets there with
-a pin change. **Decision: no RP2040/RP2350 port.**
+a pin change. **Original decision: no RP2040/RP2350 port.**
+
+**Update:** the decision was revisited for one specific board, the **Waveshare RP2350-USB-A**,
+because it removes the main practical nuisance of the ESP32-S3 dev boards: it has a USB-A host
+port on board whose VBUS is the board's 5 V rail, so the joystick plugs in directly with no OTG
+Y-cable. The port lives in [rp2350/](../rp2350/README.md) and makes these choices from the table
+above: TinyUSB host on Pico-PIO-USB (GPIO12/13; the native USB stays the CDC console), SBUS and
+CPPM on PIO2 fed by DMA, configuration in two alternating flash sectors, two cores with a
+superloop each (no RTOS), plain CMake with the Pico SDK 2.2.0. `lib/` is shared unchanged. The
+board's 1.5 kOhm pull-up on the USB-A D+ line (R13) should be removed; the firmware has
+fallbacks when it is not. Experimental: built by CI, not yet run on hardware.
 
 ## I2C status display
 

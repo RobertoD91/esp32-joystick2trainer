@@ -25,7 +25,8 @@ jobs:
       - name: Check formatting
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq clang-format-18
-          find src lib test -name '*.cpp' -o -name '*.hpp' | grep -v 'test/fixtures' \
+          find src lib test rp2350/src -name '*.cpp' -o -name '*.hpp' -o -name '*.c' -o -name '*.h' \
+            | grep -v 'test/fixtures' | grep -v '^src/.*\.[ch]$' \
             | xargs clang-format-18 --dry-run --Werror
 
   unit-tests:
@@ -92,6 +93,54 @@ jobs:
           path: out/
           retention-days: 30
 
+  rp2350:
+    name: RP2350 firmware (Waveshare RP2350-USB-A)
+    runs-on: ubuntu-24.04
+    env:
+      PICO_SDK_VERSION: "2.2.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the firmware embeds `git describe`
+      - name: Install the ARM toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-arm-none-eabi libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-newlib ninja-build
+          arm-none-eabi-gcc --version | head -n 1
+      - name: Cache the Pico SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/pico-sdk
+          key: pico-sdk-${{ env.PICO_SDK_VERSION }}-tinyusb
+      - name: Fetch the Pico SDK
+        run: |
+          if [ ! -d ~/pico-sdk/lib/tinyusb/src ]; then
+            rm -rf ~/pico-sdk
+            git clone --depth 1 --branch "${PICO_SDK_VERSION}" https://github.com/raspberrypi/pico-sdk.git ~/pico-sdk
+            git -C ~/pico-sdk submodule update --init --depth 1 lib/tinyusb
+          fi
+      - name: Build
+        run: |
+          # Pico-PIO-USB is downloaded by the project's CMake (pinned revision); picotool is
+          # built from source by the SDK.
+          cmake -S rp2350 -B rp2350/build -G Ninja -DPICO_SDK_PATH="$HOME/pico-sdk"
+          cmake --build rp2350/build
+          arm-none-eabi-size rp2350/build/j2t_rp2350.elf
+      - name: Collect artifacts
+        run: |
+          mkdir -p out-rp2350
+          cp rp2350/build/j2t_rp2350.uf2 rp2350/build/j2t_rp2350.elf out-rp2350/
+          cat > out-rp2350/FLASH.md <<'EOF'
+          Waveshare RP2350-USB-A: hold the BOOT button while connecting the USB-C cable (or type
+          'bootsel' in the console), then copy j2t_rp2350.uf2 to the RP2350 drive that appears.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-joystick2trainer-rp2350-${{ github.sha }}
+          path: out-rp2350/
+          retention-days: 30
+
   pages:
     name: Deploy web flasher
     # Only publish firmware that passed every check, from the main branch.
@@ -139,7 +188,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.release_version != '')
-    needs: [format, unit-tests, firmware]
+    needs: [format, unit-tests, firmware, rp2350]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -151,6 +200,10 @@ jobs:
         with:
           name: esp32-joystick2trainer-esp32s3-${{ github.sha }}
           path: firmware
+      - uses: actions/download-artifact@v4
+        with:
+          name: esp32-joystick2trainer-rp2350-${{ github.sha }}
+          path: firmware-rp2350
       - name: Package release assets
         run: |
           VERSION="${RELEASE_TAG}"
@@ -159,6 +212,8 @@ jobs:
             cp "firmware/$f" "release/esp32-joystick2trainer-${VERSION}-esp32s3-$f"
           done
           cp firmware/FLASH.md release/
+          cp firmware-rp2350/j2t_rp2350.uf2 "release/esp32-joystick2trainer-${VERSION}-rp2350-usb-a.uf2"
+          cp firmware-rp2350/FLASH.md release/FLASH-rp2350.md
           (cd release && sha256sum * > SHA256SUMS.txt)
           # Release notes: the CHANGELOG section of this version, if present.
           awk -v ver="${VERSION#v}" '

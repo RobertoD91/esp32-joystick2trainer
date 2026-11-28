@@ -40,6 +40,10 @@ effects are out of scope.
 > radio**, and the force feedback added afterwards still needs its first bench test. See
 > [Tested setups](#tested-setups).
 
+> **New, experimental:** a port to the **Waveshare RP2350-USB-A** (RP2350 board with a USB-A
+> host port, so the joystick plugs in directly) lives in [rp2350/](rp2350/README.md). Same
+> libraries, configuration keys and console commands; built by CI, not yet run on hardware.
+
 ## Contents
 
 - [Features](#features)
@@ -87,7 +91,8 @@ effects are out of scope.
 
 | Item | Notes |
 |------|-------|
-| ESP32-S3 dev board | Tested build target: `esp32-s3-devkitc-1`. Any ESP32-S3 board that exposes the **native USB** pins (GPIO19/20) works. Other chips: see [docs/hardware-options.md](docs/hardware-options.md) (short version: ESP32-S2 yes, RP2040/RP2350 and ESP32-C3/C5 no). |
+| ESP32-S3 dev board | Tested build target: `esp32-s3-devkitc-1`. Any ESP32-S3 board that exposes the **native USB** pins (GPIO19/20) works. Other chips: see [docs/hardware-options.md](docs/hardware-options.md) (short version: ESP32-S2 yes, ESP32-C3/C5 no, RP2350 through the separate port below). |
+| *or* Waveshare RP2350-USB-A | Experimental port in [rp2350/](rp2350/README.md): USB-A host port on the board (no OTG cable), console on USB-C, flashed by copying a UF2 file. Not yet run on hardware. |
 | JR bay module (prototype PCB) | A 22 x 62 mm board that plugs into the radio's module bay: ESP32-S3-WROOM-1, USB-A host port, USB-C console, 2S buck, SBUS/CPPM on the bay pins and an AUX header. KiCad project, Gerbers, BOM and a printable case in [hardware/](hardware/README.md). Untested as of this release. |
 | USB OTG cable **with power input** | Micro-USB (USB-C on some boards) OTG host plug + USB-A female for the joystick + a power input. See [Powering the joystick](#powering-the-joystick): a plain OTG adapter is not enough on the DevKitC-1. |
 | USB-to-UART link | The DevKitC-1's second connector labelled "UART"; used for flashing, logs and the configuration console. |
@@ -248,6 +253,10 @@ pio test -e native                       # hardware independent unit tests (host
 CI builds every push and publishes `firmware.bin`, `bootloader.bin` and `partitions.bin` as a
 workflow artifact; they can be flashed with `esptool.py` (offsets 0x0, 0x8000, 0x10000).
 
+The RP2350 port is a plain Pico SDK (CMake) project in `rp2350/`; CI builds its
+`j2t_rp2350.uf2` as a separate artifact. Build and flashing instructions:
+[rp2350/README.md](rp2350/README.md#building).
+
 ### Flash from the browser
 
 No toolchain needed: open **https://robertodisanto.it/esp32-joystick2trainer/** in Chrome or
@@ -372,6 +381,8 @@ src/app         ESP-IDF layer:            UsbJoystick (usb host + hid driver), I
                                           SbusOutput (UART), CppmOutput (RMT), FfbController
                                           (PID over USB), ConfigStore (NVS), console, StatusLed
 src/main.cpp    wiring of the above
+rp2350/         Waveshare RP2350-USB-A port (Pico SDK + TinyUSB + Pico-PIO-USB): the same
+                modules as src/app on the RP2350, see rp2350/README.md
 test/           Unity tests for lib/ (run on the host, `pio test -e native`)
 ```
 

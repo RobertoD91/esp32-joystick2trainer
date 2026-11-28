@@ -5,6 +5,7 @@
 
 #include "pico/time.h"
 #include "pio_usb.h"
+#include "platform.hpp"
 #include "tusb.h"
 
 namespace usbhost {
@@ -86,6 +87,7 @@ void pumpFor(uint32_t ms) {
     const absolute_time_t until = make_timeout_time_ms(ms);
     while (!time_reached(until)) {
         tuh_task();
+        platform::core1Heartbeat();
     }
 }
 
@@ -123,6 +125,7 @@ bool controlTransfer(uint8_t daddr, uint8_t bm_request_type, uint8_t request, ui
             return false;
         }
         tuh_task();
+        platform::core1Heartbeat();
     }
     // Accepted: the data stage starts from tuh_task(), not before, so the buffer can still be
     // filled here.
@@ -138,6 +141,7 @@ bool controlTransfer(uint8_t daddr, uint8_t bm_request_type, uint8_t request, ui
             return false;
         }
         tuh_task();
+        platform::core1Heartbeat();
     }
     if (g_ctrl.result != XFER_RESULT_SUCCESS) {
         return false;
@@ -184,6 +188,7 @@ bool hidSendOut(uint8_t daddr, uint8_t idx, const uint8_t* data, uint16_t len, u
             return false;
         }
         tuh_task();
+        platform::core1Heartbeat();
     }
     // Armed only now: a late completion of an earlier, timed-out report is not taken for ours.
     g_out.daddr = daddr;
@@ -196,6 +201,7 @@ bool hidSendOut(uint8_t daddr, uint8_t idx, const uint8_t* data, uint16_t len, u
             return false;
         }
         tuh_task();
+        platform::core1Heartbeat();
     }
     g_out.pending = false;
     return g_out.len == len;

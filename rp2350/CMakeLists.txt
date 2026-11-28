@@ -22,24 +22,23 @@ if (PICO_SDK_VERSION_STRING VERSION_LESS "2.1.0")
     message(FATAL_ERROR "Pico SDK 2.1.0 or later is required (2.2.0 is the tested version)")
 endif()
 
-# Pico-PIO-USB: the USB host on the USB-A port (GPIO12/13) is bit-banged by two PIO state
-# machines. Pinned to the revision TinyUSB 0.18 (bundled with Pico SDK 2.2.0) is tested with.
-# It must be known before pico_sdk_init(), which adds the tinyusb_pico_pio_usb target.
-set(PICO_PIO_USB_PATH "" CACHE PATH "Path to a Pico-PIO-USB checkout (downloaded when empty)")
-if (NOT PICO_PIO_USB_PATH)
-    include(FetchContent)
-    FetchContent_Declare(pico_pio_usb
-        GIT_REPOSITORY https://github.com/sekigon-gonnoc/Pico-PIO-USB.git
-        GIT_TAG fe9133fc513b82cc3dc62c67cb51f2339cf29ef7  # 0.6.1
-        # Sources only: the library is built by TinyUSB's CMake support, not by its own.
-        SOURCE_SUBDIR not-a-cmake-project
-    )
-    FetchContent_MakeAvailable(pico_pio_usb)
-    set(PICO_PIO_USB_PATH ${pico_pio_usb_SOURCE_DIR} CACHE PATH "Path to a Pico-PIO-USB checkout" FORCE)
-endif()
+# Pico-PIO-USB: the USB host on the USB-A port (GPIO12/13) is bit-banged by PIO state
+# machines. A copy of release 0.7.3 with one local safety fix is vendored in
+# third_party/Pico-PIO-USB (see its NOTICE.md). It must be known before pico_sdk_init(), which
+# adds the tinyusb_pico_pio_usb target. Another checkout can be used, but it must carry the fix.
+set(PICO_PIO_USB_PATH "${CMAKE_CURRENT_LIST_DIR}/third_party/Pico-PIO-USB" CACHE PATH
+    "Pico-PIO-USB checkout (must carry the J2T_RX_BOUND fix, see third_party/Pico-PIO-USB/NOTICE.md)")
 if (NOT EXISTS ${PICO_PIO_USB_PATH}/src/pio_usb.c)
     message(FATAL_ERROR "PICO_PIO_USB_PATH (${PICO_PIO_USB_PATH}) does not contain src/pio_usb.c")
 endif()
+file(READ ${PICO_PIO_USB_PATH}/src/pio_usb.c J2T_PIO_USB_C)
+string(FIND "${J2T_PIO_USB_C}" "J2T_RX_BOUND" J2T_RX_BOUND_POS)
+if (J2T_RX_BOUND_POS EQUAL -1)
+    message(FATAL_ERROR "${PICO_PIO_USB_PATH}/src/pio_usb.c lacks the J2T_RX_BOUND receive fix "
+        "(see third_party/Pico-PIO-USB/NOTICE.md). Use the vendored copy: configure with "
+        "-UPICO_PIO_USB_PATH or in a fresh build directory.")
+endif()
+unset(J2T_PIO_USB_C)
 
 pico_sdk_init()
 
@@ -75,6 +74,7 @@ set(J2T_APP_SOURCES
     src/app/input_hub.cpp
     src/app/sbus_output.cpp
     src/app/status_led.cpp
+    src/app/supervisor.cpp
     src/app/usb_host.cpp
     src/app/usb_joystick.cpp
     src/usb_descriptors.c

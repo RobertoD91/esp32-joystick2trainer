@@ -9,6 +9,7 @@
 //           runs on this core), joystick decoding and force feedback.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -41,6 +42,16 @@ void initLock(critical_section_t& cs);
 /// Microseconds since boot (64-bit, never wraps in practice).
 inline int64_t nowUs() {
     return static_cast<int64_t>(time_us_64());
+}
+
+/// Core 1 liveness counter read by the supervisor (app/supervisor.hpp). Core 1 bumps it from
+/// its main loop and from every blocking wait; only core 1 writes it.
+extern std::atomic<uint32_t> g_core1_heartbeat;
+inline void core1Heartbeat() {
+    g_core1_heartbeat.store(g_core1_heartbeat.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
+inline uint32_t core1HeartbeatValue() {
+    return g_core1_heartbeat.load(std::memory_order_relaxed);
 }
 
 /// Install the stdio driver that feeds the console ring. Call once, first thing in main().

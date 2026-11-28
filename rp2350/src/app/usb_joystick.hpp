@@ -80,8 +80,9 @@ private:
     bool enumerated_ = false;  ///< tuh_mount_cb seen: the control pipe is ours to use
     bool strings_pending_ = false;
     bool ffb_pending_ = false;
-    uint32_t generation_ = 0;          ///< incremented on every adopt/unplug
-    uint32_t failed_transfers_ = 0;    ///< consecutive failed interrupt IN transfers
+    uint32_t generation_ = 0;        ///< incremented on every adopt/unplug
+    uint32_t failed_transfers_ = 0;  ///< consecutive failed interrupt IN transfers
+    int64_t last_failure_us_ = 0;
     bool reset_port_ = false;          ///< the joystick stopped answering: re-enumerate the port
     int64_t port_idle_since_us_ = -1;  ///< port occupied but no device configured since then
     int64_t next_port_check_us_ = 0;

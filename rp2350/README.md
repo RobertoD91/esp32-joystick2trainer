@@ -54,7 +54,7 @@ With R13 still fitted the firmware works around it, with limits:
 |-----------|-------------|------------|
 | Full-speed joystick plugged in before power-up | works | works |
 | Joystick plugged in later | found at once | found at the next enumeration retry (every 3 s) |
-| Joystick unplugged | detected at once, outputs to failsafe | detected after 10 failed transfers (a few tens of ms), outputs to failsafe |
+| Joystick unplugged | detected at once, outputs to failsafe | detected after about 12 unanswered polls (12-120 ms, depending on the joystick's polling interval), outputs to failsafe |
 | Low-speed device (many cheap gamepads) | works | **does not work** (the pull-up hides the device's speed) |
 | A device that is not a joystick unplugged | detected at once | detected within about 4 s (the firmware checks it with GET_STATUS every 2 s) |
 | Joystick behind a hub, hub unplugged | detected at once | joystick: outputs to failsafe at once; port reset after 3 s |
@@ -158,9 +158,12 @@ cmake -S rp2350 -B rp2350/build -G Ninja -DPICO_SDK_PATH=$HOME/pico-sdk
 cmake --build rp2350/build          # -> rp2350/build/j2t_rp2350.uf2
 ```
 
-The first configure downloads [Pico-PIO-USB](https://github.com/sekigon-gonnoc/Pico-PIO-USB)
-(pinned to 0.6.1, the revision TinyUSB 0.18 is tested with; `-DPICO_PIO_USB_PATH=...` uses an
-existing checkout instead) and the SDK builds `picotool` from source unless one is installed.
+[Pico-PIO-USB](https://github.com/sekigon-gonnoc/Pico-PIO-USB) 0.7.3 is vendored in
+`rp2350/third_party/Pico-PIO-USB` with one local safety fix (a bound on its packet receive
+loop; why, and why 0.7.3 rather than the 0.6.1 TinyUSB 0.18 pins: its
+[NOTICE.md](third_party/Pico-PIO-USB/NOTICE.md)). `-DPICO_PIO_USB_PATH=...` selects another
+checkout, which the configure step rejects unless it carries the fix. The SDK builds
+`picotool` from source unless one is installed.
 The unit tests of the shared libraries run on the host as before: `pio test -e native` from the
 repository root.
 
@@ -199,6 +202,11 @@ repository root.
 - Disconnection is detected by the USB host (port events, or failed transfers when R13 is
   fitted), not by a data timeout, as on the ESP32-S3; `input.timeout` is available for devices
   that stream continuously.
+- A **supervisor** on core 0 reboots the board if core 1 stops: its 1 ms USB frames stalled for
+  10 ms, or its main loop stuck for 3 s. Otherwise a stuck USB host would leave the outputs
+  repeating the last joystick values; after the reboot they start in failsafe. The same 5 ms
+  check feeds the hardware watchdog (100 ms), which covers core 0. The next boot logs which
+  of the two ended the previous run.
 
 ## Known limitations
 
@@ -210,4 +218,7 @@ repository root.
   devices until a replug. Plug the joystick straight into the board when you can.
 - With R13 fitted: no low-speed devices, slower plug detection, and the hub case in the table
   above. Removing R13 avoids all of it.
+- A joystick whose own firmware freezes while its USB interface keeps answering "nothing new"
+  (NAK) looks idle, not gone: the outputs hold its last values, as on the ESP32-S3. Only
+  `input.timeout` covers that, and only for devices that report continuously.
 - The configuration is stored separately from (and not migrated to or from) an ESP32 board.

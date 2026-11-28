@@ -10,6 +10,8 @@
 
 namespace platform {
 
+std::atomic<uint32_t> g_core1_heartbeat{0};
+
 namespace {
 
 // Console output ring. Large enough for the longest command output ('show', 'hid') and the

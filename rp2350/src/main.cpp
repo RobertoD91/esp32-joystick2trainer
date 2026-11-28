@@ -18,6 +18,7 @@
 #include "app/input_hub.hpp"
 #include "app/sbus_output.hpp"
 #include "app/status_led.hpp"
+#include "app/supervisor.hpp"
 #include "app/usb_joystick.hpp"
 #include "hardware/clocks.h"
 #include "hardware/pio.h"
@@ -48,6 +49,7 @@ void core1Main() {
     g_usb->start();  // the PIO USB SOF interrupt is installed on this core
     g_core1_ready = true;
     for (;;) {
+        platform::core1Heartbeat();
         g_usb->poll();
         g_ffb->poll();
     }
@@ -103,6 +105,7 @@ int main() {
 
     J2T_LOGI(TAG, "joystick2trainer %s starting (Waveshare RP2350-USB-A, %lu MHz)", J2T_VERSION,
              static_cast<unsigned long>(clock_get_hz(clk_sys) / 1000000));
+    app::supervisor::reportPreviousReset();
     config.init();
     checkOutputPins(config);
 
@@ -119,6 +122,8 @@ int main() {
     while (!g_core1_ready) {
         tud_task();
     }
+    // From here on a stuck core 1 (frozen joystick input) reboots the board.
+    app::supervisor::start();
 
     // Outputs: they emit nothing (failsafe "stop") or the failsafe values until a joystick is
     // connected, so the radio sees a well defined state from the start.

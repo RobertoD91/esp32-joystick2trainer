@@ -15,7 +15,11 @@ All notable changes to this project are documented here. The format follows
   alternating flash sectors (not the last one, which A2 chips erase when a UF2 is copied) with
   the mapping pin flag in the same record, the on-board WS2812 shows the status in colour.
   Fallbacks for the board's D+ pull-up R13 (failed-transfer unplug detection, periodic
-  re-enumeration). CI builds the UF2 and attaches it to releases. Not yet run on hardware.
+  re-enumeration, liveness checks). A supervisor reboots the board if the USB host core stops
+  (outputs back to failsafe), backed by the hardware watchdog. Pico-PIO-USB 0.7.3 is vendored
+  in `rp2350/third_party` with one local fix (a bound on its receive loop, which could
+  otherwise spin for ever on a line held high). CI builds the UF2 and attaches it to releases.
+  Not yet run on hardware.
 - Built-in device profiles keyed on USB VID:PID (`lib/rc_core/src/profiles.cpp`): a known
   joystick gets its own channel mapping when it is connected, everything else the generic
   (factory) mapping. A mapping customised with `set chN.*`, or chosen by name with

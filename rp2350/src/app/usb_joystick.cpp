@@ -21,8 +21,13 @@ const char* TAG = "usb";
 UsbJoystick* g_usb = nullptr;
 
 // A joystick that fails this many interrupt IN transfers in a row (no answer at all, not the
-// NAK of "nothing new") is treated as unplugged.
-constexpr uint32_t kLostAfterFailedTransfers = 10;
+// NAK of "nothing new") is treated as unplugged. Pico-PIO-USB 0.7.3 reports a failed transfer
+// after 3 failed polls, so this is about 12 polling intervals: 12-120 ms for joysticks polled
+// every 1-10 ms. NAKs are not failures, so a stick idle for hours never trips it.
+constexpr uint32_t kLostAfterFailedTransfers = 4;
+// Failures further apart than this do not add up (isolated glitches over a long idle period).
+// An unplugged device fails every 3 polls, at most 3 x 256 ms apart, so the streak is kept.
+constexpr int64_t kFailureStreakGapUs = 1000000;
 // How long the USB-A port may look occupied without any device being configured before the
 // enumeration is retried; also how long a joystick dropped behind a hub may stay mounted
 // before the hub is taken for gone.
@@ -317,6 +322,11 @@ void UsbJoystick::onReport(uint8_t daddr, uint8_t idx, const uint8_t* report, ui
         return;  // not the joystick (never armed, but be safe)
     }
     if (len == 0) {
+        const int64_t now = platform::nowUs();
+        if (now - last_failure_us_ > kFailureStreakGapUs) {
+            failed_transfers_ = 0;
+        }
+        last_failure_us_ = now;
         // A failed transfer: TinyUSB's HID driver reports those here too, with no data, and
         // drops the result code. (A device sending zero-length reports on purpose would be
         // counted too; HID joysticks NAK instead when they have nothing new.)

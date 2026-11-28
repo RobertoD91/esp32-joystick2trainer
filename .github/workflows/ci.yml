@@ -122,8 +122,8 @@ jobs:
           fi
       - name: Build
         run: |
-          # Pico-PIO-USB is downloaded by the project's CMake (pinned revision); picotool is
-          # built from source by the SDK.
+          # Pico-PIO-USB is vendored (rp2350/third_party); picotool is built from source by
+          # the SDK.
           cmake -S rp2350 -B rp2350/build -G Ninja -DPICO_SDK_PATH="$HOME/pico-sdk"
           cmake --build rp2350/build
           arm-none-eabi-size rp2350/build/j2t_rp2350.elf

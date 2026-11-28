@@ -10,6 +10,7 @@
 #include "app/ffb.hpp"
 #include "app/input_hub.hpp"
 #include "app/sbus_output.hpp"
+#include "app/supervisor.hpp"
 #include "app/usb_joystick.hpp"
 #include "hardware/watchdog.h"
 #include "pico/bootrom.h"
@@ -172,6 +173,7 @@ int cmdReboot(int, char**) {
 int cmdBootsel(int, char**) {
     std::printf("rebooting into the USB bootloader (drive RP2350 appears; copy a .uf2 to it)...\n");
     platform::idleMs(100);
+    supervisor::stop();  // the hardware watchdog would reset the bootloader too
     reset_usb_boot(0, 0);
     return 0;
 }
@@ -590,6 +592,7 @@ void pollConsole() {
 extern "C" void tud_cdc_line_coding_cb(uint8_t itf, const cdc_line_coding_t* line_coding) {
     (void)itf;
     if (line_coding->bit_rate == 1200) {
+        app::supervisor::stop();
         reset_usb_boot(0, 0);
     }
 }

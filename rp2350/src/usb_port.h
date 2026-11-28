@@ -18,6 +18,8 @@ bool j2t_usb_port_occupied(void);
 void j2t_usb_port_remove(void);
 /// Make TinyUSB enumerate the port again (bus reset, then the usual enumeration).
 void j2t_usb_port_attach(void);
+/// PIO USB start-of-frame counter (advanced by core 1's 1 ms SOF interrupt; any core may read).
+uint32_t j2t_usb_frame_number(void);
 /// Addresses above this are hubs (TinyUSB numbers hubs after the devices).
 uint8_t j2t_usb_max_device_addr(void);
 /// Address of the hub a device is attached to, 0 when it is directly on the port.

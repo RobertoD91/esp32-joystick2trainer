@@ -131,7 +131,10 @@ bool controlTransfer(uint8_t daddr, uint8_t bm_request_type, uint8_t request, ui
     }
     while (!g_ctrl.done) {
         if (time_reached(deadline)) {
+            // TinyUSB has no control transfer timeout of its own: without the abort, a device
+            // that NAKs forever would keep the (single, shared) control pipe busy.
             g_ctrl.tag = 0;
+            tuh_edpt_abort_xfer(daddr, 0);
             return false;
         }
         tuh_task();

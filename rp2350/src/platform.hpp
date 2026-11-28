@@ -32,8 +32,10 @@ private:
     critical_section_t& cs_;
 };
 
-/// Initialise a critical section on a spin lock of its own when one is free (the SDK's default
-/// striped locks are shared, and two critical sections sharing one deadlock if ever nested).
+/// Initialise a critical section on one of the SDK's striped spin locks. They are shared
+/// between users, which is fine because these critical sections are never nested (nesting two
+/// that share a lock would deadlock); it leaves the few claimable spin locks (the SDK's own
+/// critical_section_init takes one each, TinyUSB uses two) free.
 void initLock(critical_section_t& cs);
 
 /// Microseconds since boot (64-bit, never wraps in practice).

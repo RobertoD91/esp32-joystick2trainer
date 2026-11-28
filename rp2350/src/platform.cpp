@@ -70,12 +70,7 @@ stdio_driver_t g_driver = {
 }  // namespace
 
 void initLock(critical_section_t& cs) {
-    const int num = spin_lock_claim_unused(false);
-    if (num >= 0) {
-        critical_section_init_with_lock_num(&cs, static_cast<uint>(num));
-    } else {
-        critical_section_init(&cs);
-    }
+    critical_section_init_with_lock_num(&cs, next_striped_spin_lock_num());
 }
 
 void initStdio() {

@@ -64,8 +64,9 @@ private:
     void publish(const DeviceInfo& info, int slot);
     /// Forget the active joystick (outputs to failsafe, force feedback stopped).
     void dropActive();
-    /// Re-enumeration when the port looks occupied but no device answers (see usb_joystick.cpp).
+    /// Recovery when the port cannot see plugs and unplugs (R13, see usb_joystick.cpp).
     void watchPort();
+    void resetPort(const char* why);
 
     InputHub& hub_;
     ConfigStore& config_;
@@ -85,6 +86,10 @@ private:
     int64_t port_idle_since_us_ = -1;  ///< port occupied but no device configured since then
     int64_t next_port_check_us_ = 0;
     bool port_retry_logged_ = false;
+    uint8_t dropped_daddr_ = 0;  ///< joystick dropped behind a hub, until the hub reports it
+    int64_t dropped_at_us_ = 0;
+    int64_t next_probe_us_ = 0;
+    uint32_t probe_failures_ = 0;
     rc::InputState state_{};
 
     // Descriptor and decoder, double buffered: core 1 parses a new device into the slot the

@@ -40,8 +40,9 @@ app::StatusLed* g_led = nullptr;
 std::atomic<bool> g_core1_ready{false};
 
 // Core 1 runs the USB host, whose code paths (descriptor parsing, force feedback) need more
-// than the default 2 KB of stack.
-uint32_t g_core1_stack[16 * 1024 / sizeof(uint32_t)];
+// than the default 2 KB of stack. 8-byte aligned as the ARM calling convention requires for
+// the stack pointer (variadic doubles in printf are read wrong otherwise).
+alignas(8) uint32_t g_core1_stack[16 * 1024 / sizeof(uint32_t)];
 
 void core1Main() {
     g_usb->start();  // the PIO USB SOF interrupt is installed on this core

@@ -24,8 +24,13 @@ UsbJoystick* g_usb = nullptr;
 // NAK of "nothing new") is treated as unplugged.
 constexpr uint32_t kLostAfterFailedTransfers = 10;
 // How long the USB-A port may look occupied without any device being configured before the
-// enumeration is retried.
+// enumeration is retried; also how long a joystick dropped behind a hub may stay mounted
+// before the hub is taken for gone.
 constexpr int64_t kPortRetryUs = 3000000;
+// With no joystick active, a device left on the port is checked this often (GET_STATUS), and
+// dropped after this many unanswered checks in a row.
+constexpr int64_t kProbePeriodUs = 2000000;
+constexpr uint32_t kProbeFailures = 2;
 }  // namespace
 
 UsbJoystick::UsbJoystick(InputHub& hub, ConfigStore& config) : hub_(hub), config_(config) {
@@ -42,10 +47,8 @@ void UsbJoystick::poll() {
     tuh_task();
     if (reset_port_) {
         // The joystick stopped answering without the port seeing an unplug (see watchPort()).
-        // Let TinyUSB forget it; the enumeration is retried while the port looks occupied.
         reset_port_ = false;
-        j2t_usb_port_remove();
-        port_idle_since_us_ = platform::nowUs();
+        resetPort("joystick gone");
     }
     watchPort();
     if (daddr_ == 0 || !enumerated_) {
@@ -78,27 +81,82 @@ void UsbJoystick::poll() {
 
 // The Waveshare RP2350-USB-A has a 1.5 kOhm pull-up on D+ of its USB-A port (R13, for using
 // that port as a device). Unless it is removed, the port always looks occupied by a full-speed
-// device: unplugging produces no disconnect event and plugging in no connect event. Two
-// fallbacks keep the board usable and safe in that state:
+// device: unplugging produces no disconnect event and plugging in no connect event. Fallbacks
+// keep the board usable and safe in that state:
 //  - a joystick whose transfers keep failing is dropped (onReport), so the outputs go to
-//    failsafe instead of repeating the last values, and the port is reset;
+//    failsafe instead of repeating the last values; directly on the port, the port is reset;
+//  - a joystick dropped behind a hub that the hub never reports as unplugged means the hub
+//    itself is gone: the port is reset;
+//  - with no joystick active, a device still on the port (not a hub) is checked with
+//    GET_STATUS and the port is reset when it stops answering;
 //  - while the port looks occupied but no device is configured, the enumeration is retried
 //    every few seconds, so a joystick plugged in later is still found (full-speed devices
 //    only: a low-speed device cannot signal its speed against that pull-up).
+// Not covered with R13 fitted: a hub unplugged while no joystick was in use stays "mounted"
+// (probing a hub could collide with its own control requests in TinyUSB 0.18), so a joystick
+// plugged in directly afterwards needs a reboot. With R13 removed none of this is needed.
+void UsbJoystick::resetPort(const char* why) {
+    J2T_LOGW(TAG, "resetting the USB-A port (%s)", why);
+    j2t_usb_port_remove();
+    port_idle_since_us_ = platform::nowUs();
+    probe_failures_ = 0;
+    dropped_daddr_ = 0;
+}
+
 void UsbJoystick::watchPort() {
     const int64_t now = platform::nowUs();
     if (now < next_port_check_us_) {
         return;
     }
     next_port_check_us_ = now + 500000;
-    bool configured = false;
-    for (uint8_t daddr = 1; daddr <= CFG_TUH_DEVICE_MAX + CFG_TUH_HUB; ++daddr) {
-        configured = configured || tuh_mounted(daddr);
-    }
-    if (configured || !j2t_usb_port_occupied()) {
+    if (!j2t_usb_port_occupied()) {
         port_idle_since_us_ = -1;
+        probe_failures_ = 0;
+        dropped_daddr_ = 0;
         return;
     }
+    bool configured = false;
+    uint8_t root_device = 0;  // the device directly on the port, if it is configured
+    for (uint8_t daddr = 1; daddr <= CFG_TUH_DEVICE_MAX + CFG_TUH_HUB; ++daddr) {
+        if (tuh_mounted(daddr)) {
+            configured = true;
+            if (j2t_usb_hub_addr(daddr) == 0) {
+                root_device = daddr;
+            }
+        }
+    }
+
+    if (configured) {
+        port_idle_since_us_ = -1;
+        if (daddr_ != 0) {
+            // The active joystick's own transfers tell when it goes away.
+            probe_failures_ = 0;
+            dropped_daddr_ = 0;
+            return;
+        }
+        if (dropped_daddr_ != 0) {
+            if (!tuh_mounted(dropped_daddr_)) {
+                dropped_daddr_ = 0;  // the hub reported the unplug itself
+            } else if (now - dropped_at_us_ >= kPortRetryUs) {
+                resetPort("hub gone");
+                return;
+            }
+        }
+        if (root_device != 0 && root_device <= j2t_usb_max_device_addr() && now >= next_probe_us_) {
+            next_probe_us_ = now + kProbePeriodUs;
+            uint8_t status[2];
+            // Blocking (runs tuh_task): fine here, no joystick and no force feedback is active.
+            if (usbhost::controlTransfer(root_device, 0x80, TUSB_REQ_GET_STATUS, 0, 0, status, sizeof(status), nullptr,
+                                         200)) {
+                probe_failures_ = 0;
+            } else if (++probe_failures_ >= kProbeFailures && tuh_mounted(root_device)) {
+                resetPort("device on the port stopped answering");
+            }
+        }
+        return;
+    }
+
+    // Occupied, nothing configured.
     if (port_idle_since_us_ < 0) {
         port_idle_since_us_ = now;
         return;
@@ -259,13 +317,21 @@ void UsbJoystick::onReport(uint8_t daddr, uint8_t idx, const uint8_t* report, ui
         return;  // not the joystick (never armed, but be safe)
     }
     if (len == 0) {
-        // A failed transfer (TinyUSB reports those here too, with no data).
+        // A failed transfer: TinyUSB's HID driver reports those here too, with no data, and
+        // drops the result code. (A device sending zero-length reports on purpose would be
+        // counted too; HID joysticks NAK instead when they have nothing new.)
         if (++failed_transfers_ >= kLostAfterFailedTransfers) {
             J2T_LOGW(TAG, "joystick stopped answering: treated as unplugged");
             const bool on_root_port = j2t_usb_hub_addr(daddr) == 0;
             dropActive();
-            // Directly on the port: reset it. Behind a hub, the hub reports the unplug itself.
-            reset_port_ = on_root_port;
+            if (on_root_port) {
+                reset_port_ = true;  // done in poll(), outside this callback
+            } else {
+                // Behind a hub, the hub normally reports the unplug itself; watchPort() resets
+                // the port if it does not (the hub is gone too).
+                dropped_daddr_ = daddr;
+                dropped_at_us_ = platform::nowUs();
+            }
             return;  // not re-armed
         }
     } else {

@@ -33,6 +33,7 @@ PC / terminal ◄──USB-C──── CDC console (core 0)                sta
 - [Building](#building)
 - [Differences from the ESP32-S3 firmware](#differences-from-the-esp32-s3-firmware)
 - [How it works](#how-it-works)
+- [Known limitations](#known-limitations)
 
 ## The board and the R13 pull-up
 
@@ -55,6 +56,9 @@ With R13 still fitted the firmware works around it, with limits:
 | Joystick plugged in later | found at once | found at the next enumeration retry (every 3 s) |
 | Joystick unplugged | detected at once, outputs to failsafe | detected after 10 failed transfers (a few tens of ms), outputs to failsafe |
 | Low-speed device (many cheap gamepads) | works | **does not work** (the pull-up hides the device's speed) |
+| A device that is not a joystick unplugged | detected at once | detected within about 4 s (the firmware checks it with GET_STATUS every 2 s) |
+| Joystick behind a hub, hub unplugged | detected at once | joystick: outputs to failsafe at once; port reset after 3 s |
+| Hub unplugged while no joystick was in use | detected at once | **not detected**: reboot before plugging a joystick in directly |
 
 Most flight sticks are full-speed devices (the SideWinder Force Feedback 2 and the Saitek X52
 should be; `lsusb -t` on Linux or USB Device Tree Viewer on Windows shows 12M / "Full speed"),
@@ -195,3 +199,15 @@ repository root.
 - Disconnection is detected by the USB host (port events, or failed transfers when R13 is
   fitted), not by a data timeout, as on the ESP32-S3; `input.timeout` is available for devices
   that stream continuously.
+
+## Known limitations
+
+- Not yet run on the board (see the status note at the top).
+- **Hubs** work, with two TinyUSB 0.18 limitations: while another device enumerates on the hub,
+  the USB host is busy for about half a second and the joystick's input is held (outputs keep
+  the last values); and TinyUSB has a single control pipe, so plugging a device into the hub
+  at the very moment force feedback is being set up can make the hub stop reporting new
+  devices until a replug. Plug the joystick straight into the board when you can.
+- With R13 fitted: no low-speed devices, slower plug detection, and the hub case in the table
+  above. Removing R13 avoids all of it.
+- The configuration is stored separately from (and not migrated to or from) an ESP32 board.

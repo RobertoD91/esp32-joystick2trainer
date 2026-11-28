@@ -104,7 +104,10 @@ target_compile_definitions(j2t_rp2350 PRIVATE
     J2T_CPPM_FRAME_US=22500
     J2T_VERSION="${J2T_VERSION}"
     # The console prints from both cores; never let a stuck terminal block the USB host.
-    PICO_STDIO_DEADLOCK_TIMEOUT_MS=100)
+    PICO_STDIO_DEADLOCK_TIMEOUT_MS=100
+    # Core 0 stack (console commands with printf plus the output interrupts): the whole 4 KB
+    # scratch bank instead of the 2 KB default. Core 1 has its own 16 KB stack (main.cpp).
+    PICO_STACK_SIZE=0x1000)
 
 pico_generate_pio_header(j2t_rp2350 ${CMAKE_CURRENT_LIST_DIR}/src/pio/j2t.pio)
 
